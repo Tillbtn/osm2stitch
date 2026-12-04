@@ -209,7 +209,7 @@
   <p class="foot">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
     · Stitches: <a href="https://inkstitch.org" target="_blank" rel="noopener">Ink/Stitch</a><br>
     <span id="dataInfo"></span><br>
-    <a id="logoLink" href="/logo.pes" download>OSM logo as embroidery file</a> (50 mm, <span id="logoFmt">PES</span>)</p>
+    <a id="logoLink" href="logo.pes" download>OSM logo as embroidery file</a> (50 mm, <span id="logoFmt">PES</span>)</p>
 </aside>
 <div id="map"></div>
 
@@ -342,7 +342,7 @@ $("#fabric").addEventListener("input", () => { state.style.fabric.color = $("#fa
 $("#routing").addEventListener("change", () => { state.style.routing.mode = $("#routing").value; syncUrl(); });
 function updateLogoLink() {
   const fmt = $("#format").value;
-  $("#logoLink").href = `/logo.${fmt}`;
+  $("#logoLink").href = `logo.${fmt}`;
   $("#logoFmt").textContent = fmt.toUpperCase();
 }
 $("#format").addEventListener("change", () => { updateLogoLink(); syncUrl(); });
