@@ -12,7 +12,7 @@ from pathlib import Path
 STYLES_DIR = Path(__file__).parent / "styles"
 
 # Line classes in descending priority: higher ones cut/displace lower ones
-LINE_LAYERS = ("major", "medium", "minor", "rail")
+LINE_LAYERS = ("major", "medium", "minor", "rail", "service", "paths")
 AREA_LAYERS = ("water", "beach", "green", "buildings")
 LAYERS = LINE_LAYERS + AREA_LAYERS + ("frame",)
 
@@ -36,6 +36,10 @@ DEFAULT = {
                   "stitch": "run", "width": 0.8, "density": 0.4, "tie_spacing": 1.6, "repeats": 3, "stitch_length": 2.0},
         "rail": {"label": "Railways", "enabled": True, "color": "#1a1a1a",
                  "stitch": "track", "width": 1.2, "density": 0.4, "tie_spacing": 1.6, "repeats": 1, "stitch_length": 2.0},
+        "service": {"label": "Service roads", "enabled": True, "color": "#1a1a1a",
+                    "stitch": "run", "width": 0.6, "density": 0.4, "tie_spacing": 1.6, "repeats": 1, "stitch_length": 2.0},
+        "paths": {"label": "Paths & footways", "enabled": True, "color": "#1a1a1a",
+                  "stitch": "run", "width": 0.5, "density": 0.4, "tie_spacing": 1.6, "repeats": 1, "stitch_length": 1.5},
         "water": {"label": "Water", "enabled": True, "color": "#2f6fb0",
                   "stitch": "tatami", "row_spacing": 0.25, "angle": 0, "underlay": True,
                   "repeats": 3, "stitch_length": 3.0},

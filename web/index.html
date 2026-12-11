@@ -261,6 +261,8 @@ function update() {
   const warn = [];
   if (mpm > 12 && state.style?.layers.buildings.enabled) warn.push("Buildings get very fine at this scale – reduce the section or disable buildings.");
   if (mpm > 25) warn.push("Very large section: many minor roads are dropped or merged.");
+  if (mpm > 20 && (state.style?.layers.service.enabled || state.style?.layers.paths.enabled))
+    warn.push("Service roads and paths get cluttered at this scale – consider disabling them.");
   if (mpm < 3) warn.push("Very small section: roads are drawn too narrow in proportion.");
   if (state.bounds && !state.bounds.contains(frameBounds(c))) warn.push("The frame extends beyond the data area (dashed).");
   $("#scaleWarn").hidden = !warn.length; $("#scaleWarn").innerHTML = warn.join("<br>");

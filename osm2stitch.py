@@ -6,6 +6,7 @@ is defined in the style (see style.py and styles/*.json).
 All dimensions in the code are in mm on the fabric.
 """
 import argparse
+import heapq
 import json
 import math
 import subprocess
@@ -29,6 +30,12 @@ INKSTITCH = Path.home() / ".config/inkscape/extensions/inkstitch/bin/inkstitch"
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
 MEDIUM = {"tertiary"}
 MINOR = {"residential", "unclassified", "living_street", "pedestrian"}
+SERVICE = {"service"}
+PATHS = {"path", "footway", "cycleway", "bridleway", "steps"}
+# Subtypes that are clutter (parking lot aisles) or part of a road that is already
+# drawn (sidewalks and crossings mapped as separate ways, e.g. footway=sidewalk)
+SKIP_SERVICE = {"parking_aisle", "drive-through"}
+SKIP_PATH = {"sidewalk", "crossing"}
 RAIL = {"rail", "light_rail", "subway"}
 GREEN = {("leisure", "park"), ("leisure", "garden"), ("leisure", "playground"),
          ("landuse", "forest"), ("natural", "wood"), ("landuse", "cemetery"),
@@ -43,8 +50,8 @@ COASTLINE = ("natural", "coastline")
 
 # Parallel lines of a class closer than MERGE_M meters (but at least
 # MERGE_FACTOR x line width) are merged into one centerline
-MERGE_M = {"major": 30, "medium": 25, "minor": 0, "rail": 20}
-MERGE_FACTOR = {"major": 1.1, "medium": 1.1, "minor": 1.5, "rail": 2.0}
+MERGE_M = {"major": 30, "medium": 25, "minor": 0, "rail": 20, "service": 0, "paths": 0}
+MERGE_FACTOR = {"major": 1.1, "medium": 1.1, "minor": 1.5, "rail": 2.0, "service": 1.5, "paths": 1.5}
 # Overlaps with a higher class count as parallel only below this angle (degrees);
 # steeper ones are crossings, e.g. a wide railway track under a road bridge
 PARALLEL_ANGLE = 30
@@ -140,10 +147,13 @@ def centerlines(lines, d, s):
     if not lines:
         return []
     poly = unary_union([l.buffer(d) for l in lines]).simplify(d / 10)
-    pts = shapely.get_coordinates(shapely.segmentize(poly.boundary, d / 3))
-    edges = shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(pts), only_edges=True))
-    shapely.prepare(poly)
-    skeleton = unary_union(edges[shapely.contains_properly(poly, edges)])
+    # one diagram per connected part: the same skeleton, but much faster than
+    # one large diagram (e.g. many separate footpath networks)
+    parts = shapely.get_parts(poly)
+    pts = shapely.extract_unique_points(shapely.segmentize(shapely.boundary(parts), d / 3))
+    edges, part = shapely.get_parts(shapely.voronoi_polygons(pts, only_edges=True), return_index=True)
+    shapely.prepare(parts)
+    skeleton = unary_union(edges[shapely.contains_properly(parts[part], edges)])
 
     # prune the skeleton's spurs (towards the corners of the buffer area)
     for _ in range(6):
@@ -305,41 +315,77 @@ class Network:
                 if a != b:
                     self.g.add_edge(a, b, weight=math.dist(c1, c2), coords=[c1, c2], owner=owner)
 
+    def _nearest(self, src, targets, limit, usable):
+        """Dijkstra from src over usable edges, stopping at the first node accepted by
+        targets (the nearest one), at most limit away: (node path, match) or None."""
+        if src not in self.g:
+            return None
+        dist, prev, done, heap = {src: 0.0}, {}, set(), [(0.0, src)]
+        while heap:
+            d, u = heapq.heappop(heap)
+            if d > limit:
+                return None
+            if u in done:
+                continue
+            if (match := targets(u)) is not None:
+                path = [u]
+                while path[-1] != src:
+                    path.append(prev[path[-1]])
+                return path[::-1], match
+            done.add(u)
+            for v, data in self.g[u].items():
+                if v not in done and usable(data["owner"]):
+                    nd = d + data["weight"]
+                    if nd < dist.get(v, math.inf):
+                        dist[v], prev[v] = nd, u
+                        heapq.heappush(heap, (nd, v))
+        return None
+
     def route(self, items, pos, sewn, s, color):
-        """Greedy: always pick next the object that is cheapest to reach via the
-        network (or with a trim). Returns objects + travel paths."""
-        def weight(u, v, d):
-            o = d["owner"]
+        """Greedy: always pick next the object that is cheapest to reach: by a short
+        jump, via the network, or with a trim (which is worth trim_penalty mm of
+        travel). Returns objects + travel paths."""
+        def usable(o):
             if o is None:
-                return d["weight"]
+                return True
             kind, _, c, covers = o
             if o not in sewn:
-                return d["weight"] if covers or c == color else None
-            return d["weight"] if kind == "run" and c == color else None
+                return covers or c == color
+            return kind == "run" and c == color
 
-        items, out, trims = list(items), [], 0
-        while items:
-            dist, paths = {}, {}
-            if key(pos) in self.g:
-                dist, paths = nx.single_source_dijkstra(self.g, key(pos), cutoff=s["max_travel"], weight=weight)
-            best = None
-            for i, it in enumerate(items):
-                if it.get("ring"):
-                    entries = list(enumerate(it["coords"][:-1]))
+        # entry points: open lines at either end, rings (outlines, tracks) at any vertex
+        items, refs, pts = list(items), [], []
+        for i, it in enumerate(items):
+            if it.get("ring"):
+                refs += [(i, j) for j in range(len(it["coords"]) - 1)]
+                pts += it["coords"][:-1]
+            else:
+                refs += [(i, False), (i, True)]
+                pts += [it["start"], it["end"]]
+        pts = np.asarray(pts, dtype=float).reshape(-1, 2)
+        item_of = np.array([i for i, _ in refs], dtype=int)
+        alive = np.ones(len(refs), dtype=bool)
+        at_node = {}
+        for k, p in enumerate(pts):
+            at_node.setdefault(key(p), []).append(k)
+
+        def target(u):
+            return next((k for k in at_node.get(u, ()) if alive[k]), None)
+
+        out, trims = [], 0
+        for _ in range(len(items)):
+            e = np.where(alive, np.hypot(pts[:, 0] - pos[0], pts[:, 1] - pos[1]), np.inf)
+            k, path, trim = int(np.argmin(e)), None, False
+            # the network is never shorter than the straight line, so a jump wins
+            if e[k] > s["jump_distance"]:
+                found = self._nearest(key(pos), target, min(s["max_travel"], e[k] + s["trim_penalty"]), usable)
+                if found:
+                    path, k = found
                 else:
-                    entries = [(False, it["start"]), (True, it["end"])]
-                for rev, p in entries:
-                    e = math.dist(pos, p)
-                    if e <= s["jump_distance"]:
-                        cand = (e, None, False)
-                    elif key(p) in dist:
-                        cand = (dist[key(p)], paths[key(p)], False)
-                    else:
-                        cand = (e + s["trim_penalty"], None, True)
-                    if best is None or cand[0] < best[0][0]:
-                        best = (cand, i, rev)
-            (_, path, trim), i, rev = best
-            it = items.pop(i)
+                    trim = True
+            i, rev = refs[k]
+            alive[item_of == i] = False
+            it = items[i]
             if it.get("ring"):
                 it = it["rotate"](rev)
             elif rev:
@@ -616,6 +662,10 @@ def classify(f):
             return "minor"
         if rw in RAIL and "service" not in t:
             return "rail"
+        if hw in SERVICE and t.get("service") not in SKIP_SERVICE:
+            return "service"
+        if hw in PATHS and t.get(hw) not in SKIP_PATH:  # footway=sidewalk, path=crossing, ...
+            return "paths"
     elif f["kind"] == "area":
         items = set(t.items())
         if items & WATER:

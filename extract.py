@@ -14,7 +14,8 @@ from shapely import wkb
 from shapely.geometry import box
 
 KEYS = ("highway", "railway", "natural", "waterway", "landuse", "leisure", "building")
-KEEP_TAGS = KEYS + ("tunnel", "bridge", "layer", "service", "area", "water", "covered", "name")
+KEEP_TAGS = KEYS + ("tunnel", "bridge", "layer", "service", "footway", "cycleway", "path",
+                    "area", "water", "covered", "name")
 
 
 def bbox_around(lat, lon, radius_m):

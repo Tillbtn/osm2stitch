@@ -23,7 +23,8 @@ from pathlib import Path
 import shapely
 from shapely.geometry import box, shape
 
-from osm2stitch import BEACH, COASTLINE, GREEN, MAJOR, MEDIUM, MINOR, RAIL, WATER
+from osm2stitch import (BEACH, COASTLINE, GREEN, MAJOR, MEDIUM, MINOR, PATHS, RAIL, SERVICE, SKIP_PATH,
+                        SKIP_SERVICE, WATER)
 
 POSTPASS_URL = "https://postpass.geofabrik.de/api/interpreter"
 USER_AGENT = "osm2stitch/0.1 (+https://github.com/Tillbtn/osm2stitch)"
@@ -52,9 +53,14 @@ def postpass_sql(minx, miny, maxx, maxy):
     highways = MAJOR | MEDIUM | MINOR | {f"{v}_link" for v in MAJOR | MEDIUM}
     bbox = f"ST_MakeEnvelope({minx:.6f},{miny:.6f},{maxx:.6f},{maxy:.6f},4326)"
     area_tags = " OR ".join(f"tags @> {_sql_str(json.dumps({k: v}))}::jsonb" for k, v in sorted(WATER | BEACH | GREEN | {COASTLINE}))
+    # same subtype filter as osm2stitch.classify, e.g. footway=sidewalk
+    service = (f"(tags->>'highway' IN {_in(SERVICE)} "
+               f"AND coalesce(tags->>'service', '') NOT IN {_in(SKIP_SERVICE)})")
+    paths = (f"(tags->>'highway' IN {_in(PATHS)} "
+             f"AND coalesce(tags->>(tags->>'highway'), '') NOT IN {_in(SKIP_PATH)})")
     return (
         f"SELECT 'way' AS kind, tags, geom FROM postpass_line WHERE geom && {bbox} AND "
-        f"(tags->>'highway' IN {_in(highways)} OR tags->>'railway' IN {_in(RAIL)} "
+        f"(tags->>'highway' IN {_in(highways)} OR {service} OR {paths} OR tags->>'railway' IN {_in(RAIL)} "
         f"OR tags->>'natural' = {_sql_str(COASTLINE[1])}) "
         f"UNION ALL "
         f"SELECT 'area' AS kind, tags, geom FROM postpass_polygon WHERE geom && {bbox} AND "

@@ -38,7 +38,10 @@ Jobs are processed one after another through a queue; results are stored in
    filtered to the tags that are used. Responses are cached with some margin in
    `data/cache/postpass/` (24 h by default), so style changes and small shifts
    need no new query.
-2. **Classification:** roads by class, railways, water, beaches, green areas
+2. **Classification:** roads by class, service roads (without parking aisles and
+   drive-throughs), paths and footways (path, footway, cycleway, bridleway, steps;
+   without sidewalks and crossings mapped as separate ways), railways, water,
+   beaches, green areas
    (parks, gardens, playgrounds, forest, cemeteries, meadows, allotments, grass,
    grassland, heath, scrub, orchards) and buildings. The sea is not an OSM object;
    it is built from `natural=coastline` ways (water on their right-hand side),
@@ -66,9 +69,10 @@ Jobs are processed one after another through a queue; results are stored in
 ## Styles
 
 A style defines for each layer (major, tertiary and minor roads, railways,
-water, beaches, parks, buildings, frame) whether and how it is stitched and in which
-color, plus generalization and routing settings. Defaults are in `style.py`,
-presets in `styles/*.json`, which only need to contain the differences:
+service roads, paths, water, beaches, parks, buildings, frame) whether and how
+it is stitched and in which color, plus generalization and routing settings.
+Defaults are in `style.py`, presets in `styles/*.json`, which only need to
+contain the differences:
 
 | Style | Description |
 |---|---|
