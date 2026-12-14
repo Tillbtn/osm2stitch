@@ -23,9 +23,9 @@ from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, nearest_points, polygonize, unary_union
 from xml.sax.saxutils import escape, quoteattr
 
+from lettering import INKSTITCH, colored, without_commands
+from lettering import render as render_text
 from style import AREA_LAYERS, LINE_LAYERS, ROUTING, load_style, set_path
-
-INKSTITCH = Path.home() / ".config/inkscape/extensions/inkstitch/bin/inkstitch"
 
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
 MEDIUM = {"tertiary"}
@@ -444,6 +444,8 @@ def attrs(d):
 
 def svg_element(it, ident):
     k, color = it["kind"], it["color"]
+    if k == "raw":  # pre-built group (lettering)
+        return "    " + it["svg"]
     base = {"id": ident}
     if it.get("trim_after"):
         base["inkstitch:trim_after"] = "True"
@@ -505,6 +507,9 @@ def write_svg(path, layers, w, h, meta=None):
         f'  <metadata><inkstitch:inkstitch_svg_version>4</inkstitch:inkstitch_svg_version>'
         f'{rdf_metadata(meta)}</metadata>',
     ]
+    defs = {it["defs"] for _, items in layers for it in items if it.get("defs")}
+    if defs:  # symbols of Ink/Stitch commands used by the lettering
+        out.append("  <defs>" + "\n".join(defs) + "</defs>")
     n = 0
     for name, items in layers:
         out.append(f'  <g inkscape:groupmode="layer" inkscape:label={quoteattr(name)}>')
@@ -554,8 +559,13 @@ def write_plain_svg(path, plain, style, w, h, meta=None):
             layer(name, [f'd="M {fmt(l.coords)}" style="{st}"' for l in plain["lines"][name]])
     if plain["frame"] is not None:
         cfg = L["frame"]
-        layer("frame", [f'd="{path_d_poly(plain["frame"])}" '
-                        f'style="fill:none;stroke:{cfg["color"]};stroke-width:{line_width(cfg)}"'])
+        st = f'style="fill:none;stroke:{cfg["color"]};stroke-width:{line_width(cfg)}"'
+        layer("frame", [f'd="{path_d_poly(plain["frame"])}" {st}']
+              + ([f'd="M {fmt(plain["panel_border"].coords)}" {st}'] if plain.get("panel_border") else []))
+    if plain.get("label"):  # with Ink/Stitch parameters: Ink/Stitch's lettering tool can edit it again
+        out.append(f'  <defs>{plain["label"]["defs"]}</defs>')
+        out.append(f'  <g id="label" inkscape:groupmode="layer" inkscape:label={quoteattr(L["label"]["label"])}>'
+                   f'{plain["label"]["svg"]}</g>')
     out.append("</svg>")
     Path(path).write_text("\n".join(out))
 
@@ -569,7 +579,9 @@ def write_preview_svg(path, layers, w, h, fabric="#f5f2ea"):
             c = it["color"]
             if it.get("travel"):
                 continue
-            if it["kind"] == "fill":
+            if it["kind"] == "raw":
+                out.append(it["preview"])
+            elif it["kind"] == "fill":
                 out.append(f'<path d="{path_d_poly(it["poly"])}" fill="{c}" fill-opacity="{it["opacity"]}" fill-rule="evenodd"/>')
             elif it["kind"] == "satin":
                 out.append(f'<polyline points="{fmt(it["coords"])}" fill="none" stroke="{c}" '
@@ -720,27 +732,98 @@ def edge_margin(style):
     return m
 
 
+MIN_MAP_MM = 30  # the label panel must leave at least this much for the map
+
+
+def has_label(style):
+    lab = style["layers"]["label"]
+    return lab["enabled"] and bool(lab["text"].strip())
+
+
+def layout(w_mm, h_mm, style):
+    """Map area and label panel as (x0, y0, x1, y1) in mm on the fabric; the panel
+    is None without a label. The section width refers to the map area."""
+    if not has_label(style):
+        return (0, 0, w_mm, h_mm), None
+    lab = style["layers"]["label"]
+    p = lab["size"]
+    if lab["position"] in ("left", "right"):
+        if w_mm - p < MIN_MAP_MM:
+            raise ValueError(f"The label panel ({p:g} mm) leaves less than {MIN_MAP_MM} mm for the map")
+        return ((p, 0, w_mm, h_mm), (0, 0, p, h_mm)) if lab["position"] == "left" else \
+            ((0, 0, w_mm - p, h_mm), (w_mm - p, 0, w_mm, h_mm))
+    if h_mm - p < MIN_MAP_MM:
+        raise ValueError(f"The label panel ({p:g} mm) leaves less than {MIN_MAP_MM} mm for the map")
+    return ((0, p, w_mm, h_mm), (0, 0, w_mm, p)) if lab["position"] == "top" else \
+        ((0, 0, w_mm, h_mm - p), (0, h_mm - p, w_mm, h_mm))
+
+
+def map_size(w_mm, h_mm, style):
+    """Width and height of the map area in mm (the embroidery size minus the label panel)."""
+    x0, y0, x1, y1 = layout(w_mm, h_mm, style)[0]
+    return x1 - x0, y1 - y0
+
+
+def inset(rect, w_mm, h_mm, margin):
+    """Rectangle moved inward by margin where it lies on the document edge."""
+    x0, y0, x1, y1 = rect
+    return box(max(x0, margin), max(y0, margin), min(x1, w_mm - margin), min(y1, h_mm - margin))
+
+
+def panel_border(panel, frame):
+    """The panel outline without the edge it shares with the map frame: an open
+    path from one frame corner around the panel to the other."""
+    c = list(panel.exterior.coords)[:-1]
+    shared = [frame.exterior.distance(Point(p)) < 1e-6 for p in c]
+    for k in range(4):
+        if shared[k] and shared[(k + 3) % 4] and not shared[(k + 1) % 4]:
+            return LineString(c[k:] + c[:k])
+    return LineString(c + c[:1])
+
+
+def label_item(style, panel):
+    """The label text, scaled to fit the panel and centered in it."""
+    lab = style["layers"]["label"]
+    text = render_text(lab["text"], lab["font"])
+    x0, y0, x1, y1 = text["bbox"]
+    px0, py0, px1, py1 = panel.bounds
+    pad = max(3.0, 0.08 * min(px1 - px0, py1 - py0))
+    k = min((px1 - px0 - 2 * pad) / (x1 - x0), (py1 - py0 - 2 * pad) / (y1 - y0), text["font"]["max_scale"])
+    tx, ty = (px0 + px1) / 2 - k * (x0 + x1) / 2, (py0 + py1) / 2 - k * (y0 + y1) / 2
+    svg = colored(text["svg"], lab["color"])
+    transform = f'transform="translate({tx:.3f},{ty:.3f}) scale({k:.4f})"'
+    return {"kind": "raw", "svg": f'<g inkscape:label="Label" {transform}>{svg}</g>',
+            "preview": f'<g {transform}>{without_commands(svg)}</g>',
+            "defs": text["defs"], "color": lab["color"], "layer": "label",
+            "scale": k, "min_scale": text["font"]["min_scale"], "height": k * (y1 - y0)}
+
+
 def build(data, width_m, w_mm, h_mm, style, margin=None):
-    """margin: inset of the frame from the document edge in mm (default: edge_margin)."""
+    """margin: inset of the frame from the document edge in mm (default: edge_margin).
+    w_mm x h_mm is the whole embroidery; with a label, the map takes the rest."""
     s = {**style["generalization"], **ROUTING[style["routing"]["mode"]]}
     L = style["layers"]
     enabled = {name for name, cfg in L.items() if cfg["enabled"]}
     if margin is None:
         margin = edge_margin(style)
+    map_rect, panel_rect = layout(w_mm, h_mm, style)
+    mx0, my0, mx1, my1 = map_rect
+    highlight = {n.strip().casefold() for n in L["highlight"]["names"] if n.strip()} if "highlight" in enabled else set()
 
     lat, lon = data["center"]
     zone = int((lon + 180) // 6) + 1
     proj = Transformer.from_crs("EPSG:4326", f"+proj=utm +zone={zone} +ellps=GRS80 +units=m", always_xy=True)
     cx, cy = proj.transform(lon, lat)
-    scale = w_mm / width_m  # mm per m
+    scale = (mx1 - mx0) / width_m  # mm per m
 
     def to_mm(xy):
         x, y = proj.transform(xy[:, 0], xy[:, 1])
-        return np.column_stack([(x - cx) * scale + w_mm / 2, h_mm / 2 - (y - cy) * scale])
+        return np.column_stack([(x - cx) * scale + (mx0 + mx1) / 2, (my0 + my1) / 2 - (y - cy) * scale])
 
     # everything is clipped to the inset frame, so satins and fills ending at the
     # edge do not protrude beyond the requested size
-    frame = box(margin, margin, w_mm - margin, h_mm - margin)
+    frame = inset(map_rect, w_mm, h_mm, margin)
+    panel = inset(panel_rect, w_mm, h_mm, margin) if panel_rect else None
     groups = {name: [] for name in LINE_LAYERS + AREA_LAYERS}
     # lines passing underneath something: stitched, but they do not displace other lines
     tunnels, below = ({name: [] for name in LINE_LAYERS} for _ in range(2))
@@ -752,6 +835,9 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
                 (land if f["kind"] == "area" else coast).append(geom)
             continue
         g = classify(f)
+        if g == "buildings" and highlight and highlight & {f["tags"].get(k, "").strip().casefold()
+                                                           for k in ("name", "short_name")}:
+            g = "highlight"
         if g is None or g not in enabled:
             continue
         geom = f["geom"] if "geom" in f else wkt.loads(f["wkt"])
@@ -763,6 +849,12 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
         groups[g].append(geom)
         if g in below and lowered(f["tags"]):
             below[g].append(geom)
+    if groups["highlight"]:
+        # footways and service roads inside highlighted buildings are mostly indoor
+        # passages or walkways on the roof; they would cut up the highlighted area
+        inner = unary_union(groups["highlight"]).buffer(-0.5)
+        for name in ("service", "paths"):
+            groups[name] = [c for g in groups[name] if not (c := g.difference(inner)).is_empty]
     if coast or land:
         groups["water"].append(sea_area(coast, land, box(*frame.buffer(1).bounds)))
     for name in tunnels:
@@ -803,21 +895,32 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
     areas = {}
     areas["water"] = clean_area(unary_union(groups["water"]).difference(keepout), s)
     a = s["building_merge"] / 2
-    blocks = unary_union(groups["buildings"]).buffer(a, join_style="mitre").buffer(-a, join_style="mitre")
-    areas["buildings"] = clean_area(blocks.difference(keepout).difference(areas["water"].buffer(0.3)),
-                                    s, s["min_building"])
+
+    def blocks(geoms):
+        return unary_union(geoms).buffer(a, join_style="mitre").buffer(-a, join_style="mitre")
+
+    areas["highlight"] = clean_area(blocks(groups["highlight"]).difference(keepout)
+                                    .difference(areas["water"].buffer(0.3)), s, s["min_building"])
+    areas["buildings"] = clean_area(blocks(groups["buildings"]).difference(keepout)
+                                    .difference(areas["water"].buffer(0.3))
+                                    .difference(areas["highlight"].buffer(0.3)), s, s["min_building"])
     areas["beach"] = clean_area(unary_union(groups["beach"]).difference(keepout)
                                 .difference(areas["water"].buffer(0.3))
-                                .difference(areas["buildings"].buffer(0.3)), s)
+                                .difference(areas["buildings"].buffer(0.3))
+                                .difference(areas["highlight"].buffer(0.3)), s)
     areas["green"] = clean_area(unary_union(groups["green"]).difference(keepout)
                                 .difference(areas["water"].buffer(0.5))
                                 .difference(areas["beach"].buffer(0.3))
-                                .difference(areas["buildings"].buffer(0.3)), s)
+                                .difference(areas["buildings"].buffer(0.3))
+                                .difference(areas["highlight"].buffer(0.3)), s)
+
+    border = panel_border(panel, frame) if panel is not None and "frame" in enabled else None
+    label = label_item(style, panel) if panel is not None else None
 
     # Generalized geometry before conversion to stitches, for the plain SVG
     plain = {"lines": {name: lines[name] for name in LINE_LAYERS if name in enabled},
              "areas": {name: polys_of(areas[name]) for name in AREA_LAYERS if name in enabled},
-             "frame": frame if "frame" in enabled else None}
+             "frame": frame if "frame" in enabled else None, "panel_border": border, "label": label}
 
     # Create objects; coordinates rounded so they lie exactly on network nodes
     net_lines = []
@@ -868,14 +971,19 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
     if "frame" in enabled:
         # frame as a ring in the network: roads end on it, it serves as a loop path without trims
         runs += add_lines([frame.exterior], "run", L["frame"], ring=True, layer="frame", **run_kw(L["frame"]))
+        if border is not None:  # starts and ends on frame corners, so it is part of the network
+            runs += add_lines([border], "run", L["frame"], layer="frame", **run_kw(L["frame"]))
     net = Network(net_lines, s)
 
     # Stitch order: areas -> running stitch -> satin (low before high priority),
-    # grouped by color within a stage
+    # grouped by color within a stage; a color used for areas and lines (e.g. a
+    # highlight in the frame color) goes last among the areas and first among the lines
     satin_stages = [(name, satins[name]) for name in reversed(LINE_LAYERS) if satins.get(name)]
     first_satin = L[satin_stages[0][0]]["color"] if satin_stages else None
-    run_colors = order_colors({it["color"] for it in runs}, nxt=first_satin)
-    fill_colors = order_colors({it["color"] for it in fills}, nxt=run_colors[0] if run_colors else first_satin)
+    fill_set, run_set = {it["color"] for it in fills}, {it["color"] for it in runs}
+    shared = sorted(fill_set & run_set - {first_satin}) or sorted(fill_set & run_set)
+    run_colors = order_colors(run_set, prev=shared[0] if shared else None, nxt=first_satin)
+    fill_colors = order_colors(fill_set, nxt=run_colors[0] if run_colors else first_satin)
 
     layers, trims, pos, sewn = [], 0, (0.0, 0.0), set()
     for color in fill_colors:
@@ -892,6 +1000,14 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
         ordered, pos, t = net.route(items, pos, sewn, s, L[name]["color"])
         layers.append((f"{L[name]['label']} (Satin)", ordered))
         trims += t
+    if label is not None:
+        # after the last stage of the same thread color (no extra color change), else at the end
+        same = [i for i, (_, items) in enumerate(layers) if items and items[-1]["color"] == label["color"]]
+        at = same[-1] + 1 if same else len(layers)
+        if same and not layers[same[-1]][1][-1].get("trim_after"):
+            layers[same[-1]][1][-1]["trim_after"] = True
+            trims += 1
+        layers.insert(at, (L["label"]["label"], [label]))
 
     all_items = [it for _, items in layers for it in items]
     stats = {L[name]["label"]: n for name in L

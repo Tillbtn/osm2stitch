@@ -27,6 +27,9 @@
   #map { height: 100%; min-height: 320px; position: relative; }
   #frameBox { position: absolute; z-index: 450; pointer-events: none; border: 2px solid #1f5fa8;
               box-shadow: 0 0 0 9999px rgba(20, 20, 20, .28); border-radius: 2px; }
+  #panelBox { position: absolute; z-index: 451; pointer-events: none; border: 2px dashed #1f5fa8; border-radius: 2px;
+              background: rgba(255, 255, 255, .8); color: #1d1d1b; display: flex; align-items: center; justify-content: center;
+              text-align: center; white-space: pre-line; font-weight: 700; font-size: 13px; line-height: 1.2; overflow: hidden; }
   #frameBox::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px;
                      margin: -4px 0 0 -4px; border: 2px solid #1f5fa8; border-radius: 50%; }
   h1 { font-size: 19px; margin: 0 0 2px; }
@@ -36,7 +39,7 @@
   label { display: block; font-size: 14px; margin-bottom: 10px; }
   .row { display: flex; gap: 10px; align-items: center; }
   .row > * { flex: 1; }
-  select, input[type=number], input[type=search] {
+  select, input[type=number], input[type=search], textarea {
     width: 100%; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px;
     background: var(--bg); color: var(--text); font: inherit; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
@@ -83,7 +86,9 @@
   .layer-head .more { padding: 2px 7px; font-size: 13px; line-height: 1.2; }
   .layer-body { padding: 4px 10px 8px 34px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .layer-body label { font-size: 13px; margin-bottom: 6px; }
-  .layer-body input[type=number], .layer-body select { padding: 4px 6px; font-size: 13px; }
+  .layer-body input[type=number], .layer-body select, .layer-body textarea { padding: 4px 6px; font-size: 13px; }
+  .layer-body .wide { grid-column: 1 / -1; }
+  .layer-body textarea { resize: vertical; font-family: inherit; }
   .foot { font-size: 12px; color: var(--muted); margin-top: 18px; }
   .foot a { color: inherit; }
   .scaleinfo { font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -117,6 +122,7 @@
         <option value="130x180">130 × 180 mm (5″ × 7″)</option>
         <option value="160x260">160 × 260 mm (6″ × 10″)</option>
         <option value="200x200">200 × 200 mm (8″ × 8″)</option>
+        <option value="130x300">130 × 300 mm (5″ × 12″)</option>
         <option value="200x300">200 × 300 mm (8″ × 12″)</option>
         <option value="custom">custom size …</option>
       </select>
@@ -151,6 +157,10 @@
     </label>
     <p class="hint" id="presetDesc"></p>
     <div class="layers" id="layers"></div>
+    <label style="margin-top:10px">Smallest building (mm²)
+      <input type="number" id="minBuilding" min="0" max="100" step="1">
+    </label>
+    <p class="hint">Buildings and building blocks with a smaller area on the fabric are left out.</p>
     <div class="row" style="margin-top:8px">
       <label class="check" style="flex:0 0 auto"><input type="color" id="fabric"> Fabric color (preview)</label>
       <button type="button" id="resetStyle" style="flex:0 0 auto;font-size:13px">Reset</button>
@@ -217,7 +227,9 @@
 <script>
 const $ = s => document.querySelector(s);
 const state = { orient: "landscape", tab: "png", job: null, bounds: null, styles: null, style: null, open: new Set() };
-const STITCH_LABELS = { satin: "Satin", run: "Running stitch", track: "Track", tatami: "Fill", contour: "Contour fill", outline: "Outline" };
+const STITCH_LABELS = { satin: "Satin", run: "Running stitch", track: "Track", tatami: "Fill", contour: "Contour fill", outline: "Outline",
+                        lettering: "Lettering" };
+const POSITION_LABELS = { left: "Left of the map", right: "Right of the map", top: "Above the map", bottom: "Below the map" };
 const FIELDS = {  // which detail fields per stitch type
   satin: [["width", "Width (mm)", 0.1], ["density", "Spacing (mm)", 0.05]],
   run: [["repeats", "Repeats"], ["stitch_length", "Stitch length (mm)", 0.1]],
@@ -226,7 +238,9 @@ const FIELDS = {  // which detail fields per stitch type
   outline: [["repeats", "Repeats"], ["stitch_length", "Stitch length (mm)", 0.1]],
   tatami: [["row_spacing", "Row spacing (mm)", 0.05], ["angle", "Angle (°)", 5], ["underlay", "Underlay"]],
   contour: [["row_spacing", "Line spacing (mm)", 0.1], ["stitch_length", "Stitch length (mm)", 0.1]],
+  lettering: [["text", "Text (line breaks allowed)"], ["font", "Font"], ["position", "Position"], ["size", "Panel size (mm)", 1]],
 };
+const NAMES_FIELD = ["names", "Buildings: OSM name or short name, one per line"];
 const esc = v => String(v).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const START = [52.498751, 13.381239];
 
@@ -238,6 +252,9 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 const frameBox = document.createElement("div");
 frameBox.id = "frameBox";
 map.getContainer().appendChild(frameBox);
+const panelBox = document.createElement("div");  // label panel next to the frame
+panelBox.id = "panelBox";
+map.getContainer().appendChild(panelBox);
 
 function sizeMm() {
   let w, h;
@@ -246,19 +263,37 @@ function sizeMm() {
   const long = Math.max(w, h), short = Math.min(w, h);
   return state.orient === "landscape" ? [long, short] : [short, long];
 }
+function labelPanel() {  // [position, size in mm] of the label panel, or null
+  const lab = state.style?.layers.label;
+  return lab?.enabled && lab.text.trim() ? [lab.position, lab.size] : null;
+}
+function mapSizeMm() {  // the embroidery size minus the label panel
+  const [w, h] = sizeMm(), p = labelPanel();
+  if (!p) return [w, h];
+  return p[0] === "left" || p[0] === "right" ? [w - p[1], h] : [w, h - p[1]];
+}
 function frameBounds(center) {
-  const [w, h] = sizeMm(), wm = +$("#width").value, hm = wm * h / w;
+  const [w, h] = mapSizeMm().map(v => Math.max(v, 10)), wm = +$("#width").value, hm = wm * h / w;
   const dlat = hm / 2 / 111320, dlon = wm / 2 / (111320 * Math.cos(center.lat * Math.PI / 180));
   return L.latLngBounds([center.lat - dlat, center.lng - dlon], [center.lat + dlat, center.lng + dlon]);
 }
 function update() {
-  const c = map.getCenter(), [w, h] = sizeMm(), wm = +$("#width").value, mpm = wm / w;
+  const c = map.getCenter(), [w, h] = sizeMm(), [mw, mh] = mapSizeMm(), wm = +$("#width").value, mpm = wm / Math.max(mw, 10);
   const fb = frameBounds(c), nw = map.latLngToContainerPoint(fb.getNorthWest()), se = map.latLngToContainerPoint(fb.getSouthEast());
   Object.assign(frameBox.style, { left: `${nw.x}px`, top: `${nw.y}px`, width: `${se.x - nw.x}px`, height: `${se.y - nw.y}px` });
-  $("#sizeLabel").textContent = `${w} × ${h} mm`;
+  const p = labelPanel();
+  panelBox.hidden = !p;
+  if (p) {
+    const s = p[1] * (se.x - nw.x) / Math.max(mw, 10), fw = se.x - nw.x, fh = se.y - nw.y;
+    const r = { left: [nw.x - s, nw.y, s, fh], right: [se.x, nw.y, s, fh], top: [nw.x, nw.y - s, fw, s], bottom: [nw.x, se.y, fw, s] }[p[0]];
+    Object.assign(panelBox.style, { left: `${r[0]}px`, top: `${r[1]}px`, width: `${r[2]}px`, height: `${r[3]}px` });
+    panelBox.textContent = state.style.layers.label.text.trim();
+  }
+  $("#sizeLabel").textContent = `${w} × ${h} mm` + (p ? `, map ${mw} × ${mh} mm` : "");
   $("#widthLabel").textContent = wm >= 1000 ? `${(wm / 1000).toFixed(2)} km` : `${wm} m`;
   $("#mPerMm").textContent = `${mpm.toFixed(1)} m`;
   const warn = [];
+  if (mw < 30 || mh < 30) warn.push("The label panel leaves too little room for the map – make it smaller.");
   if (mpm > 12 && state.style?.layers.buildings.enabled) warn.push("Buildings get very fine at this scale – reduce the section or disable buildings.");
   if (mpm > 25) warn.push("Very large section: many minor roads are dropped or merged.");
   if (mpm > 20 && (state.style?.layers.service.enabled || state.style?.layers.paths.enabled))
@@ -268,7 +303,18 @@ function update() {
   $("#scaleWarn").hidden = !warn.length; $("#scaleWarn").innerHTML = warn.join("<br>");
   syncUrl();
 }
-function fit() { map.fitBounds(frameBounds(map.getCenter()), { padding: [40, 40], animate: false }); }
+function fit() {  // zoom so that the frame and the label panel (on either side, the frame stays centered) fit
+  const c = map.getCenter(), fb = frameBounds(c), p = labelPanel();
+  let b = fb;
+  if (p) {
+    const m = p[1] * +$("#width").value / Math.max(mapSizeMm()[0], 10);
+    const dlat = m / 111320, dlon = m / (111320 * Math.cos(c.lat * Math.PI / 180));
+    b = p[0] === "left" || p[0] === "right"
+      ? L.latLngBounds([fb.getSouth(), fb.getWest() - dlon], [fb.getNorth(), fb.getEast() + dlon])
+      : L.latLngBounds([fb.getSouth() - dlat, fb.getWest()], [fb.getNorth() + dlat, fb.getEast()]);
+  }
+  map.fitBounds(b, { padding: [40, 40], animate: false });
+}
 
 map.on("move zoom zoomend moveend resize", update);
 for (const el of ["#width", "#hoop", "#cw", "#ch"]) $(el).addEventListener("input", () => {
@@ -293,6 +339,7 @@ function showStyle() {
   $("#presetDesc").textContent = state.style.description;
   $("#fabric").value = state.style.fabric.color;
   $("#routing").value = state.style.routing.mode;
+  $("#minBuilding").value = state.style.generalization.min_building;
   renderLayers();
 }
 function renderLayers() {
@@ -301,7 +348,16 @@ function renderLayers() {
     const cfg = st.layers[name], type = state.styles.types[name];
     const options = state.styles.stitches[type].map(k =>
       `<option value="${k}" ${k === cfg.stitch ? "selected" : ""}>${STITCH_LABELS[k]}</option>`).join("");
-    const body = (FIELDS[cfg.stitch] || []).map(([f, label, step]) => {
+    const fields = (name === "highlight" ? [NAMES_FIELD] : []).concat(FIELDS[cfg.stitch] || []);
+    const body = fields.map(([f, label, step]) => {
+      if (f === "names" || f === "text") {
+        const v = f === "names" ? cfg.names.join("\n") : cfg.text;
+        return `<label class="wide">${label}<textarea data-f="${f}" rows="${f === "names" ? 4 : 3}" spellcheck="false">${esc(v)}</textarea></label>`;
+      }
+      if (f === "font") return `<label class="wide">${label}<select data-f="${f}">${state.styles.fonts.map(o =>
+        `<option value="${o.id}" ${o.id === cfg.font ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>`;
+      if (f === "position") return `<label>${label}<select data-f="${f}">${state.styles.positions.map(o =>
+        `<option value="${o}" ${o === cfg.position ? "selected" : ""}>${POSITION_LABELS[o] || o}</option>`).join("")}</select></label>`;
       if (f === "repeats") return `<label>${label}<select data-f="${f}">${[1, 3, 5].map(n =>
         `<option ${n === cfg.repeats ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
       if (f === "underlay") return `<label class="check" style="margin-top:18px"><input type="checkbox" data-f="${f}" ${cfg.underlay ? "checked" : ""}> ${label}</label>`;
@@ -329,8 +385,10 @@ $("#layers").addEventListener("change", e => {
   if (!row || !f) return;
   const cfg = state.style.layers[row.dataset.layer];
   const t = e.target;
-  cfg[f] = t.type === "checkbox" ? t.checked : t.type === "number" || f === "repeats" ? +t.value : t.value;
+  cfg[f] = t.type === "checkbox" ? t.checked : t.type === "number" || f === "repeats" ? +t.value
+    : f === "names" ? t.value.split("\n").map(v => v.trim()).filter(Boolean) : t.value;
   renderLayers();
+  if (row.dataset.layer === "label") fit();
 });
 $("#layers").addEventListener("click", e => {
   const b = e.target.closest(".more"); if (!b) return;
@@ -342,6 +400,7 @@ $("#preset").addEventListener("change", () => applyPreset($("#preset").value));
 $("#resetStyle").addEventListener("click", () => applyPreset($("#preset").value));
 $("#fabric").addEventListener("input", () => { state.style.fabric.color = $("#fabric").value; syncUrl(); });
 $("#routing").addEventListener("change", () => { state.style.routing.mode = $("#routing").value; syncUrl(); });
+$("#minBuilding").addEventListener("change", () => { state.style.generalization.min_building = Math.max(0, +$("#minBuilding").value); syncUrl(); });
 function updateLogoLink() {
   const fmt = $("#format").value;
   $("#logoLink").href = `logo.${fmt}`;
@@ -356,7 +415,8 @@ function settings() {
   const c = map.getCenter().wrap(), [w, h] = sizeMm();
   return { lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), width_m: +$("#width").value, size_w: w, size_h: h,
            format: $("#format").value, style: $("#preset").value,
-           overrides: { layers: state.style.layers, fabric: state.style.fabric, routing: state.style.routing } };
+           overrides: { layers: state.style.layers, fabric: state.style.fabric, routing: state.style.routing,
+                        generalization: state.style.generalization } };
 }
 const isObj = v => v && typeof v === "object" && !Array.isArray(v);
 function diff(a, b) {  // what a changes relative to b
@@ -530,6 +590,7 @@ function showResult(j) {
   const ds = j.data_source;
   $("#dataSource").innerHTML = ds ? `Data: ${esc(ds.name)}, as of ${esc((ds.timestamp || "?").replace("T", " ").slice(0, 16))}`
     + (ds.cached ? " (cached)" : "") + (j.inkstitch ? ` · Ink/Stitch ${esc(j.inkstitch.split(" ")[0])}` : "") + (ds.note ? `<br><span class="warn" style="display:block;margin-top:6px">${esc(ds.note)}</span>` : "") : "";
+  $("#dataSource").innerHTML += (j.warnings || []).map(w => `<span class="warn" style="display:block;margin-top:6px">${esc(w)}</span>`).join("");
   $("#threads").innerHTML = r ? "Threads in order: " + r.threads.map(c => `<span class="swatch" style="background:${c}" title="${c}"></span>`).join("") : "";
   const f = j.files, fmt = f.embroidery ? f.embroidery.split(".").pop().toUpperCase() : "";
   $("#downloads").innerHTML = r ? `

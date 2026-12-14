@@ -25,11 +25,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from osm2stitch import (OSM_RIGHTS, OSM_SOURCE, build, edge_margin, inkstitch_cmd, inkstitch_version, strip_spirals,
-                        write_plain_svg, write_preview_svg, write_svg)
+from lettering import LetteringError, available_fonts
+from osm2stitch import (OSM_RIGHTS, OSM_SOURCE, build, edge_margin, has_label, inkstitch_cmd, inkstitch_version,
+                        map_size, strip_spirals, write_plain_svg, write_preview_svg, write_svg)
 from osmindex import Index
 from sources import FallbackSource, PostpassSource, SourceError, bbox_around
-from style import LAYERS, RANGES, ROUTING, STITCHES, layer_type, list_presets, load_style
+from style import LABEL_POSITIONS, LAYERS, RANGES, ROUTING, STITCHES, layer_type, list_presets, load_style
 
 ROOT = Path(__file__).parent
 JOBS_DIR = ROOT / "web_jobs"
@@ -64,13 +65,14 @@ class Job:
         self.result = None
         self.files = {}
         self.inkstitch = None
+        self.warnings = []
         self.created = time.time()
         self.dir = JOBS_DIR / self.id
 
     def public(self, position=None):
         return {"id": self.id, "status": self.status, "error": self.error, "queue_position": position,
                 "geometry": self.geometry, "result": self.result, "data_source": self.data_source,
-                "inkstitch": self.inkstitch, "request": self.req.model_dump(),
+                "inkstitch": self.inkstitch, "warnings": self.warnings, "request": self.req.model_dump(),
                 "files": {k: f"files/{self.id}/{v}" for k, v in self.files.items()}}
 
     def save(self):
@@ -117,7 +119,8 @@ def run_inkstitch_parallel(svg, emb, png, fmt):
 def process(job):
     r = job.req
     job.dir.mkdir(parents=True, exist_ok=True)
-    height_m = r.width_m * r.size_h / r.size_w
+    map_w, map_h = map_size(r.size_w, r.size_h, job.style)
+    height_m = r.width_m * map_h / map_w
 
     job.status = "loading"
     t0 = time.time()
@@ -130,7 +133,8 @@ def process(job):
         "date": time.strftime("%Y-%m-%d"),
         "source": OSM_SOURCE,
         "rights": OSM_RIGHTS,
-        "description": f"Section: {r.width_m:.0f} m x {height_m:.0f} m, size {r.size_w:.0f} x {r.size_h:.0f} mm\n"
+        "description": f"Section: {r.width_m:.0f} m x {height_m:.0f} m, size {r.size_w:.0f} x {r.size_h:.0f} mm"
+                       + (f" (map {map_w:.0f} x {map_h:.0f} mm)" if has_label(job.style) else "") + "\n"
                        f"Style: {job.style['name']}\n"
                        f"Ink/Stitch: {job.inkstitch}\n"
                        f"Data: {job.data_source['name']}, as of {job.data_source.get('timestamp') or '?'}",
@@ -147,6 +151,11 @@ def process(job):
         write_preview_svg(job.dir / "quickview.svg", layers, r.size_w, r.size_h, job.style["fabric"]["color"])
         (job.dir / "style.json").write_text(json.dumps(job.style, ensure_ascii=False, indent=2))
         job.geometry = {"objects": stats, "seconds": round(time.time() - t0, 1)}
+        lab = plain["label"]
+        if lab and lab["scale"] < lab["min_scale"] * 0.98:
+            job.warnings = [f"The label text is only {lab['scale'] * 100:.0f} % of its font's size, smaller than the "
+                            f"font is made for ({lab['min_scale'] * 100:.0f} %): use shorter lines, a larger panel "
+                            "or a smaller font."]
         job.files.update(svg="map.svg", plain_svg="map_plain.svg", preview_svg="quickview.svg")
 
         job.status = "inkstitch"
@@ -173,7 +182,9 @@ def process(job):
         "osm2stitch\n==========\n\n"
         f"Center:     {r.lat:.6f}, {r.lon:.6f}\n"
         f"Section:    {r.width_m:.0f} m x {height_m:.0f} m\n"
-        f"Size:       {r.size_w:.0f} x {r.size_h:.0f} mm  (1 mm = {r.width_m / r.size_w:.1f} m)\n"
+        f"Size:       {r.size_w:.0f} x {r.size_h:.0f} mm"
+        + (f", map {map_w:.0f} x {map_h:.0f} mm" if has_label(job.style) else "")
+        + f"  (1 mm = {r.width_m / map_w:.1f} m)\n"
         f"Style:      {job.style['name']} (settings in style.json)\n"
         f"Stitches:   {job.result['stitches']}, trims: {job.result['trims']}, "
         f"approx. {job.result['minutes']} min\n"
@@ -200,6 +211,8 @@ def worker():
             process(job)
         except SourceError as e:
             job.status, job.error = "error", f"Could not load map data: {e}"
+        except LetteringError as e:
+            job.status, job.error = "error", f"Label: {e}"
         except Exception as e:
             traceback.print_exc()
             job.status, job.error = "error", str(e)
@@ -234,7 +247,8 @@ def styles():
     """Presets and schema for the style editor."""
     return {"presets": list_presets(), "layers": list(LAYERS),
             "types": {name: layer_type(name) for name in LAYERS},
-            "stitches": STITCHES, "ranges": RANGES, "routing": list(ROUTING)}
+            "stitches": STITCHES, "ranges": RANGES, "routing": list(ROUTING),
+            "fonts": [{"id": f["id"], "name": f["name"]} for f in available_fonts()], "positions": LABEL_POSITIONS}
 
 
 @app.post("/api/jobs")
@@ -245,7 +259,11 @@ def create_job(req: JobRequest):
         style = load_style(req.style, req.overrides)
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, f"Invalid style: {e}")
-    height_m = req.width_m * req.size_h / req.size_w
+    try:
+        map_w, map_h = map_size(req.size_w, req.size_h, style)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    height_m = req.width_m * map_h / map_w
     if not source.covers(bbox_around(req.lat, req.lon, req.width_m, height_m)):
         raise HTTPException(400, "The section lies (partly) outside the available OSM data.")
     job = Job(req, style)

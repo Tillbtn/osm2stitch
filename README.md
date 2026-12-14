@@ -69,7 +69,8 @@ Jobs are processed one after another through a queue; results are stored in
 ## Styles
 
 A style defines for each layer (major, tertiary and minor roads, railways,
-service roads, paths, water, beaches, parks, buildings, frame) whether and how
+service roads, paths, water, beaches, parks, buildings, highlighted buildings,
+frame, label) whether and how
 it is stitched and in which color, plus generalization and routing settings.
 Defaults are in `style.py`, presets in `styles/*.json`, which only need to
 contain the differences:
@@ -83,6 +84,36 @@ contain the differences:
 
 Routing `continuous` (default) connects as much as possible via travel paths;
 `balanced` trims earlier.
+
+### Highlighted buildings
+
+The layer `highlight` (off by default) stitches selected buildings as an area of
+their own, e.g. the venue of an event in a signal color. Buildings are selected by
+their OSM `name` or `short_name` (case-insensitive) in `names`:
+
+    "highlight": {"enabled": true, "color": "#e01b24",
+                  "names": ["Congress Center Hamburg", "B1", "B2"]}
+
+Footways and service roads inside highlighted buildings (indoor passages, walkways
+on the roof) are left out so they do not cut up the area. If the highlight shares
+its color with the frame, it is stitched right before it, without an extra color
+change.
+
+### Label
+
+The layer `label` (off by default) adds a text panel next to the map: `position`
+`left`, `right`, `top` or `bottom`, `size` its width or height in mm. The embroidery
+size stays the requested one, the map takes the rest, and the section width refers
+to the map. The frame runs around both with a divider between them.
+
+    "label": {"enabled": true, "text": "OSM\n@\n40C3", "font": "geneva_simple",
+              "position": "right", "size": 65, "color": "#e01b24"}
+
+The text is set with Ink/Stitch's embroidery fonts (satin lettering, see `FONTS` in
+`lettering.py`) through its headless `batch_lettering` extension, one line at a
+time, then centered and scaled to fill the panel (up to the font's maximum size).
+Results are cached in `data/cache/lettering/`. `map_plain.svg` contains the text as
+an Ink/Stitch lettering group, so Ink/Stitch's lettering tool can edit it.
 
 ## Test pattern
 
@@ -99,6 +130,7 @@ lengths, fills and contour fills. The parameters of each field are written to
 |---|---|
 | `osm2stitch.py` | generalization, stitch types, routing, SVG for Ink/Stitch and quick view |
 | `style.py`, `styles/` | style schema, presets, validation |
+| `lettering.py` | label text in Ink/Stitch fonts via `batch_lettering` |
 | `sources.py` | data sources: Postpass with cache, optional local fallback |
 | `osmindex.py` | PBF → SQLite/R-tree index for the local fallback |
 | `extract.py` | PBF → JSON extract for `osm2stitch.py` on the command line |
