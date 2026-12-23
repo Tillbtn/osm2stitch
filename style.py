@@ -82,6 +82,11 @@ DEFAULT = {
     },
 }
 
+# over_green: the lines are stitched on top of parks instead of cutting them into pieces
+# (fewer fill pieces and trims); where they run over a park they get at least 3 repeats
+for _name in LINE_LAYERS:
+    DEFAULT["layers"][_name]["over_green"] = False
+
 # Routing modes: how much travel stitching is a thread trim worth?
 ROUTING = {
     "balanced": {"jump_distance": 1.0, "snap_distance": 1.0, "ring_snap": 2.0,
@@ -134,6 +139,8 @@ def validate(style):
             errors.append(f"{label}: color must be #rrggbb")
         if cfg.get("repeats", 1) not in (1, 3, 5):
             errors.append(f"{label}: repeats must be 1, 3 or 5")
+        if not isinstance(cfg.get("over_green", False), bool):
+            errors.append(f"{label}: over_green must be true or false")
         for k, (lo, hi) in RANGES.items():
             v = cfg.get(k)
             if v is not None and not (isinstance(v, (int, float)) and lo <= v <= hi):

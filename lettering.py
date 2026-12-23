@@ -241,6 +241,16 @@ def colored(svg, color):
     return re.sub(r"(fill|stroke):#[0-9a-fA-F]{3,6}\b", lambda m: f"{m.group(1)}:{color}", svg)
 
 
+def with_trim_after(svg):
+    """Trim the thread after the last stitched path, so nothing of the same color
+    stitched next is connected by a jump."""
+    el = ET.fromstring(svg)
+    paths = [e for e in el.iter(SVG + "path") if not is_command(e)]
+    if paths:
+        paths[-1].set("{%s}trim_after" % NS["inkstitch"], "True")
+    return ET.tostring(el, encoding="unicode")
+
+
 def without_commands(svg):
     """For the quick view: drop command markers and connectors."""
     el = ET.fromstring(svg)

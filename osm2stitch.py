@@ -23,7 +23,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, nearest_points, polygonize, unary_union
 from xml.sax.saxutils import escape, quoteattr
 
-from lettering import INKSTITCH, colored, without_commands
+from lettering import INKSTITCH, colored, with_trim_after, without_commands
 from lettering import render as render_text
 from style import AREA_LAYERS, LINE_LAYERS, ROUTING, load_style, set_path
 
@@ -497,16 +497,22 @@ def rdf_metadata(meta):
             f'<cc:Work rdf:about="">{fields}</cc:Work></rdf:RDF>')
 
 
-def write_svg(path, layers, w, h, meta=None):
+def write_svg(path, layers, w, h, meta=None, fabric=None):
+    """fabric: color of the fabric, set as page color; Inkscape shows the design on
+    it and Ink/Stitch's PNG export uses it as background."""
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" '
         f'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
+        f'xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" '
         f'xmlns:inkstitch="http://inkstitch.org/namespace" '
         f'width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">',
         f'  <metadata><inkstitch:inkstitch_svg_version>4</inkstitch:inkstitch_svg_version>'
         f'{rdf_metadata(meta)}</metadata>',
     ]
+    if fabric:
+        out.append(f'  <sodipodi:namedview pagecolor="{fabric}" inkscape:pageopacity="1" '
+                   f'inkscape:document-units="mm" />')
     defs = {it["defs"] for _, items in layers for it in items if it.get("defs")}
     if defs:  # symbols of Ink/Stitch commands used by the lettering
         out.append("  <defs>" + "\n".join(defs) + "</defs>")
@@ -790,7 +796,7 @@ def label_item(style, panel):
     pad = max(3.0, 0.08 * min(px1 - px0, py1 - py0))
     k = min((px1 - px0 - 2 * pad) / (x1 - x0), (py1 - py0 - 2 * pad) / (y1 - y0), text["font"]["max_scale"])
     tx, ty = (px0 + px1) / 2 - k * (x0 + x1) / 2, (py0 + py1) / 2 - k * (y0 + y1) / 2
-    svg = colored(text["svg"], lab["color"])
+    svg = with_trim_after(colored(text["svg"], lab["color"]))
     transform = f'transform="translate({tx:.3f},{ty:.3f}) scale({k:.4f})"'
     return {"kind": "raw", "svg": f'<g inkscape:label="Label" {transform}>{svg}</g>',
             "preview": f'<g {transform}>{without_commands(svg)}</g>',
@@ -868,6 +874,7 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
     # Lines in descending priority: merge, remove parallels to higher classes,
     # cut satin at crossing satin
     lines, covered, satin_cover, blocking, guides = {}, None, None, Polygon(), []
+    green_cut = Polygon()  # lines that cut up parks (all but those stitched over_green)
     for name in LINE_LAYERS:
         cfg, w = L[name], line_width(L[name])
         # lines extending beyond the frame make the skeleton reach all the way to the edge
@@ -883,6 +890,8 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
         if ls:
             area = unary_union([l.buffer(w / 2) for l in ls])
             covered = area if covered is None else covered.union(area)
+            if not cfg["over_green"]:
+                green_cut = green_cut.union(area)
             if cfg["stitch"] == "satin":
                 satin_cover = area if satin_cover is None else satin_cover.union(area)
             if below[name]:
@@ -892,6 +901,7 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
 
     # Areas: keep space free for lines so nothing is stitched on top of each other
     keepout = covered.buffer(s["road_clearance"]) if covered is not None else Polygon()
+    green_keepout = green_cut.buffer(s["road_clearance"])
     areas = {}
     areas["water"] = clean_area(unary_union(groups["water"]).difference(keepout), s)
     a = s["building_merge"] / 2
@@ -908,7 +918,7 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
                                 .difference(areas["water"].buffer(0.3))
                                 .difference(areas["buildings"].buffer(0.3))
                                 .difference(areas["highlight"].buffer(0.3)), s)
-    areas["green"] = clean_area(unary_union(groups["green"]).difference(keepout)
+    areas["green"] = clean_area(unary_union(groups["green"]).difference(green_keepout)
                                 .difference(areas["water"].buffer(0.5))
                                 .difference(areas["beach"].buffer(0.3))
                                 .difference(areas["buildings"].buffer(0.3))
@@ -956,6 +966,8 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
                                 stitch_length=cfg["stitch_length"], underlay=cfg["underlay"],
                                 strategy=1 if contour and spiral_ok(p, cfg["row_spacing"]) else None)
                       for p in polys]
+    park = areas["green"].buffer(0.3)
+    shapely.prepare(park)
     for name in LINE_LAYERS:
         cfg = L[name]
         if cfg["stitch"] == "satin":
@@ -966,18 +978,29 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
             # closed path: the router may enter it anywhere, like a building outline
             walks = [LineString(track_walk(l, cfg["width"], cfg["tie_spacing"])) for l in lines[name]]
             runs += add_lines(walks, "run", cfg, ring=True, layer=name, **run_kw(cfg))
+        elif cfg["over_green"] and cfg["repeats"] < 3 and lines[name]:
+            # pieces running mostly over a park get 3 repeats, a single running stitch
+            # would sink into the fill
+            mostly = [l.intersection(park).length > 0.5 * l.length for l in lines[name]]
+            on = [l for l, m in zip(lines[name], mostly) if m]
+            off = [l for l, m in zip(lines[name], mostly) if not m]
+            runs += add_lines(off, "run", cfg, layer=name, **run_kw(cfg))
+            thick = {**cfg, "repeats": 3}
+            runs += add_lines(on, "run", thick, layer=name, **run_kw(thick))
         else:
             runs += add_lines(lines[name], "run", cfg, layer=name, **run_kw(cfg))
+    frame_items = []
     if "frame" in enabled:
         # frame as a ring in the network: roads end on it, it serves as a loop path without trims
-        runs += add_lines([frame.exterior], "run", L["frame"], ring=True, layer="frame", **run_kw(L["frame"]))
+        frame_items = add_lines([frame.exterior], "run", L["frame"], ring=True, layer="frame", **run_kw(L["frame"]))
         if border is not None:  # starts and ends on frame corners, so it is part of the network
-            runs += add_lines([border], "run", L["frame"], layer="frame", **run_kw(L["frame"]))
+            frame_items += add_lines([border], "run", L["frame"], layer="frame", **run_kw(L["frame"]))
     net = Network(net_lines, s)
 
-    # Stitch order: areas -> running stitch -> satin (low before high priority),
-    # grouped by color within a stage; a color used for areas and lines (e.g. a
-    # highlight in the frame color) goes last among the areas and first among the lines
+    # Stitch order: areas -> running stitch -> satin (low before high priority) ->
+    # label -> frame, so nothing is stitched over the frame; grouped by color within a
+    # stage; a color used for areas and lines goes last among the areas and first
+    # among the lines
     satin_stages = [(name, satins[name]) for name in reversed(LINE_LAYERS) if satins.get(name)]
     first_satin = L[satin_stages[0][0]]["color"] if satin_stages else None
     fill_set, run_set = {it["color"] for it in fills}, {it["color"] for it in runs}
@@ -1000,14 +1023,29 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
         ordered, pos, t = net.route(items, pos, sewn, s, L[name]["color"])
         layers.append((f"{L[name]['label']} (Satin)", ordered))
         trims += t
+    extras = []
     if label is not None:
-        # after the last stage of the same thread color (no extra color change), else at the end
-        same = [i for i, (_, items) in enumerate(layers) if items and items[-1]["color"] == label["color"]]
-        at = same[-1] + 1 if same else len(layers)
-        if same and not layers[same[-1]][1][-1].get("trim_after"):
-            layers[same[-1]][1][-1]["trim_after"] = True
+        extras.append((L["label"]["label"], [label]))
+        trims += 1  # with_trim_after
+    for title, items in extras:
+        # after the last stage of the same thread color (no extra color change), else at
+        # the end; in the frame color right before the frame
+        same = [i for i, (_, its) in enumerate(layers) if its and its[-1]["color"] == items[0]["color"]]
+        at = len(layers) if not same or (frame_items and items[0]["color"] == L["frame"]["color"]) else same[-1] + 1
+        prev = layers[at - 1][1][-1] if at else None
+        if prev is not None and prev["color"] == items[0]["color"] and not prev.get("trim_after"):
+            prev["trim_after"] = True
             trims += 1
-        layers.insert(at, (L["label"]["label"], [label]))
+        layers.insert(at, (title, items))
+    if frame_items:
+        # the frame starts where the stage before it ends; after a label
+        # (which ends with a trim) anywhere
+        prev = layers[-1][1][-1] if layers else None
+        if prev is not None and prev["color"] == L["frame"]["color"] and prev.get("layer") == "label":
+            pos = frame.exterior.coords[0]
+        frame_stage, pos, t = net.route(frame_items, pos, sewn, s, L["frame"]["color"])
+        layers.append((L["frame"]["label"], frame_stage))
+        trims += t
 
     all_items = [it for _, items in layers for it in items]
     stats = {L[name]["label"]: n for name in L
@@ -1073,7 +1111,7 @@ def main():
             "description": f"Style: {style['name']}\nInk/Stitch: {inkstitch_version()}"}
     svg = Path(args.output + ".svg")
     svg.parent.mkdir(parents=True, exist_ok=True)
-    write_svg(svg, layers, w_mm, h_mm, meta)
+    write_svg(svg, layers, w_mm, h_mm, meta, style["fabric"]["color"])
     write_plain_svg(Path(args.output + "_plain.svg"), plain, style, w_mm, h_mm, meta)
     print(f"{svg}: " + ", ".join(f"{k} {v}" for k, v in stats.items()))
 
@@ -1081,7 +1119,7 @@ def main():
         emb = Path(f"{args.output}.{args.format}")
         if not run_inkstitch(svg, "output", emb, format=args.format) and strip_spirals(layers):
             print("Ink/Stitch failed, retrying without spirals", file=sys.stderr)
-            write_svg(svg, layers, w_mm, h_mm, meta)
+            write_svg(svg, layers, w_mm, h_mm, meta, style["fabric"]["color"])
             run_inkstitch(svg, "output", emb, format=args.format)
         if emb.stat().st_size:
             print(f"wrote {emb}")
