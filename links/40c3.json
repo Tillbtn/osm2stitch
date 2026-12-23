@@ -1,0 +1,78 @@
+{
+  "lat": 53.56098,
+  "lon": 9.98235,
+  "width_m": 1450,
+  "size_w": 180,
+  "size_h": 130,
+  "format": "pes",
+  "style": "colorful",
+  "overrides": {
+    "layers": {
+      "major": {
+        "color": "#f5f2ea"
+      },
+      "medium": {
+        "color": "#f5f2ea"
+      },
+      "minor": {
+        "color": "#f5f2ea"
+      },
+      "rail": {
+        "color": "#f5f2ea"
+      },
+      "service": {
+        "color": "#f5f2ea"
+      },
+      "paths": {
+        "color": "#f5f2ea",
+        "over_green": true
+      },
+      "beach": {
+        "enabled": false
+      },
+      "green": {
+        "color": "#33d17a",
+        "stitch": "tatami",
+        "row_spacing": 0.4
+      },
+      "buildings": {
+        "color": "#cdab8f"
+      },
+      "highlight": {
+        "enabled": true,
+        "color": "#cdab8f",
+        "names": [
+          "A1",
+          "A2",
+          "A3",
+          "A4",
+          "B1",
+          "B2",
+          "B3",
+          "B4",
+          "B5",
+          "B6",
+          "B7",
+          "Eingang Ost",
+          "Congress Center Hamburg"
+        ]
+      },
+      "frame": {
+        "color": "#e01b24"
+      },
+      "label": {
+        "enabled": true,
+        "color": "#e01b24",
+        "text": "OSM @ 40C3",
+        "position": "bottom",
+        "size": 18.0
+      }
+    },
+    "fabric": {
+      "color": "#1a1a1a"
+    },
+    "generalization": {
+      "min_building": 6.0
+    }
+  }
+}

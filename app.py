@@ -5,15 +5,16 @@
     -> http://127.0.0.1:8000
 """
 import argparse
+import base64
 import collections
 import json
 import math
-import queue
 import re
 import subprocess
 import threading
 import time
 import traceback
+import urllib.parse
 import uuid
 import zipfile
 from pathlib import Path
@@ -21,7 +22,7 @@ from pathlib import Path
 import pyembroidery
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -34,12 +35,17 @@ from style import LABEL_POSITIONS, LAYERS, RANGES, ROUTING, STITCHES, layer_type
 
 ROOT = Path(__file__).parent
 JOBS_DIR = ROOT / "web_jobs"
+LINKS_DIR = ROOT / "links"  # short links: links/<name>.json holds a job request, opened by /<name>
 FORMATS = ("pes", "dst", "jef", "exp", "vp3", "xxx")
 
 # rough assumptions for the time estimate of a home embroidery machine
 STITCHES_PER_MIN = 650
 SECONDS_PER_TRIM = 7
 SECONDS_PER_COLOR_CHANGE = 45
+
+SMALL_MM2 = 130 * 100      # up to this area a job counts as small and goes first
+MAX_WAIT_S = 120           # a large job waiting longer than this is no longer overtaken
+REUSE_S = 24 * 3600        # an identical request within this time gets the existing result
 
 
 class JobRequest(BaseModel):
@@ -55,6 +61,7 @@ class JobRequest(BaseModel):
 
 class Job:
     def __init__(self, req, style):
+        self.small = req.size_w * req.size_h <= SMALL_MM2
         self.id = uuid.uuid4().hex[:10]
         self.req = req
         self.style = style
@@ -81,9 +88,44 @@ class Job:
         (self.dir / "job.json").write_text(json.dumps(self.public(), ensure_ascii=False))
 
 
+class JobQueue:
+    """Small jobs first, so a large hoop does not hold up everyone else; large jobs
+    move to the front once they have waited MAX_WAIT_S."""
+
+    def __init__(self):
+        self.jobs = []
+        self.ready = threading.Condition()
+
+    def _order(self):
+        now = time.time()
+        return sorted(self.jobs, key=lambda j: (not j.small and now - j.created < MAX_WAIT_S, j.created))
+
+    def put(self, job):
+        with self.ready:
+            self.jobs.append(job)
+            self.ready.notify_all()
+
+    def get(self, small_only=False):
+        """The next job; blocks until there is one."""
+        with self.ready:
+            while True:
+                job = next((j for j in self._order() if j.small or not small_only), None)
+                if job:
+                    self.jobs.remove(job)
+                    return job
+                self.ready.wait()
+
+    def position(self, job):
+        """1 = next in line, None = not waiting."""
+        with self.ready:
+            order = self._order()
+            return order.index(job) + 1 if job in order else None
+
+
 app = FastAPI(title="osm2stitch")
 jobs: dict[str, Job] = {}
-pending: queue.Queue[Job] = queue.Queue()
+jobs_lock = threading.Lock()
+pending = JobQueue()
 source = None  # Index, PostpassSource or FallbackSource
 
 
@@ -146,7 +188,7 @@ def process(job):
         job.status = "geometry"
         t0 = time.time()
         layers, stats, plain = build(data, r.width_m, r.size_w, r.size_h, job.style, margin)
-        write_svg(job.dir / "map.svg", layers, r.size_w, r.size_h, meta)
+        write_svg(job.dir / "map.svg", layers, r.size_w, r.size_h, meta, job.style["fabric"]["color"])
         write_plain_svg(job.dir / "map_plain.svg", plain, job.style, r.size_w, r.size_h, meta)
         write_preview_svg(job.dir / "quickview.svg", layers, r.size_w, r.size_h, job.style["fabric"]["color"])
         (job.dir / "style.json").write_text(json.dumps(job.style, ensure_ascii=False, indent=2))
@@ -166,7 +208,7 @@ def process(job):
             # Ink/Stitch occasionally fails on spiral contour fills -> retry without spirals
             if not strip_spirals(layers):
                 raise
-            write_svg(job.dir / "map.svg", layers, r.size_w, r.size_h, meta)
+            write_svg(job.dir / "map.svg", layers, r.size_w, r.size_h, meta, job.style["fabric"]["color"])
             run_inkstitch_parallel(job.dir / "map.svg", emb, png, r.format)
         # the machine rejects files larger than the hoop: if stitches still protrude
         # (e.g. wide satins at an angle to the edge), shrink the frame and redo
@@ -204,9 +246,9 @@ def process(job):
     job.status = "done"
 
 
-def worker():
+def worker(small_only=False):
     while True:
-        job = pending.get()
+        job = pending.get(small_only)
         try:
             process(job)
         except SourceError as e:
@@ -251,6 +293,17 @@ def styles():
             "fonts": [{"id": f["id"], "name": f["name"]} for f in available_fonts()], "positions": LABEL_POSITIONS}
 
 
+def existing_job(req):
+    """A waiting, running or recent job with exactly this request, so a link opened by
+    many people (or a request repeated on a bad connection) is computed only once."""
+    for job in reversed(jobs.values()):
+        if time.time() - job.created > REUSE_S:
+            break
+        if job.req == req and job.status != "error" and (job.status != "done" or (job.dir / "job.json").exists()):
+            return job
+    return None
+
+
 @app.post("/api/jobs")
 def create_job(req: JobRequest):
     if req.format not in FORMATS:
@@ -266,10 +319,13 @@ def create_job(req: JobRequest):
     height_m = req.width_m * map_h / map_w
     if not source.covers(bbox_around(req.lat, req.lon, req.width_m, height_m)):
         raise HTTPException(400, "The section lies (partly) outside the available OSM data.")
-    job = Job(req, style)
-    jobs[job.id] = job
-    pending.put(job)
-    return job.public(position=pending.qsize())
+    with jobs_lock:
+        job = existing_job(req)
+        if job is None:
+            job = Job(req, style)
+            jobs[job.id] = job
+            pending.put(job)
+    return job.public(pending.position(job))
 
 
 @app.get("/api/jobs/{job_id}")
@@ -282,10 +338,21 @@ def get_job(job_id: str):
             raise HTTPException(404, "Unknown or expired job")
         return json.loads(saved.read_text())
     job = jobs[job_id]
-    position = None
-    if job.status == "queued":
-        position = sum(1 for j in list(pending.queue) if j.created <= job.created)
-    return job.public(position)
+    return job.public(pending.position(job))
+
+
+@app.get("/{name}")
+def short_link(name: str):
+    """links/<name>.json as a permalink; zoom 0 lets the page fit the frame to the screen."""
+    path = LINKS_DIR / f"{name}.json"
+    if not re.fullmatch(r"[a-z0-9-]+", name) or not path.exists():
+        raise HTTPException(404, "Not found")
+    r = JobRequest(**json.loads(path.read_text()))
+    s = base64.urlsafe_b64encode(json.dumps(r.overrides, separators=(",", ":")).encode()).decode().rstrip("=")
+    query = urllib.parse.urlencode({"w": f"{r.width_m:g}", "size": f"{r.size_w:g}x{r.size_h:g}",
+                                    "f": r.format, "p": r.style, "s": s})
+    # relative, so it also works below a path prefix such as /stitching/
+    return RedirectResponse(f"./#map=0/{r.lat}/{r.lon}&{query}", headers={"Cache-Control": "no-cache"})
 
 
 def main():
@@ -296,6 +363,9 @@ def main():
     ap.add_argument("--db", default=str(ROOT / "data" / "berlin.sqlite"), help="index built by osmindex.py")
     ap.add_argument("--cache-dir", default=str(ROOT / "data" / "cache" / "postpass"))
     ap.add_argument("--cache-hours", type=float, default=24, help="how long Postpass responses stay valid")
+    ap.add_argument("--small-lane", action="store_true",
+                    help="second worker for small jobs, which then never wait for a large one "
+                         "(needs about 1 GB more memory)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
@@ -312,6 +382,8 @@ def main():
     JOBS_DIR.mkdir(exist_ok=True)
     app.mount("/files", StaticFiles(directory=JOBS_DIR), name="files")
     threading.Thread(target=worker, daemon=True).start()
+    if args.small_lane:
+        threading.Thread(target=worker, args=(True,), daemon=True).start()
     print(f"Data source: {source.describe()}")
     uvicorn.run(app, host=args.host, port=args.port)
 
