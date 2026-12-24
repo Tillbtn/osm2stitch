@@ -22,13 +22,15 @@ from pathlib import Path
 import pyembroidery
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import shapely
+
 from lettering import LetteringError, available_fonts
-from osm2stitch import (OSM_RIGHTS, OSM_SOURCE, build, edge_margin, has_label, inkstitch_cmd, inkstitch_version,
-                        map_size, strip_spirals, write_plain_svg, write_preview_svg, write_svg)
+from osm2stitch import (OSM_RIGHTS, OSM_SOURCE, build, edge_margin, generalize, has_label, inkstitch_cmd,
+                        inkstitch_version, map_size, path_d_poly, strip_spirals, write_plain_svg, write_preview_svg, write_svg)
 from osmindex import Index
 from sources import FallbackSource, PostpassSource, SourceError, bbox_around
 from style import LABEL_POSITIONS, LAYERS, RANGES, ROUTING, STITCHES, layer_type, list_presets, load_style
@@ -45,6 +47,7 @@ SECONDS_PER_COLOR_CHANGE = 45
 
 SMALL_MM2 = 130 * 100      # up to this area a job counts as small and goes first
 MAX_WAIT_S = 120           # a large job waiting longer than this is no longer overtaken
+PREVIEWS = 100             # number of live previews kept in memory
 REUSE_S = 24 * 3600        # an identical request within this time gets the existing result
 
 
@@ -127,6 +130,30 @@ jobs: dict[str, Job] = {}
 jobs_lock = threading.Lock()
 pending = JobQueue()
 source = None  # Index, PostpassSource or FallbackSource
+
+
+previews: collections.OrderedDict[str, bytes] = collections.OrderedDict()
+preview_slots = threading.Semaphore(2)
+
+
+def preview_geometry(req, style, height_m):
+    """The generalized map for the live preview; the browser draws the stitches on it,
+    so colors, spacings and the like do not need a new request."""
+    data = source.query(req.lat, req.lon, req.width_m, height_m)
+    plain = generalize(data, req.width_m, req.size_w, req.size_h, style)
+
+    def coords(line):
+        return [[round(x, 2), round(y, 2)] for x, y in line.coords]
+
+    def area(p):  # [path, radius of the largest circle inside: how many contour lines fit]
+        return [path_d_poly(p), round(shapely.maximum_inscribed_circle(p, tolerance=0.3).length, 1)]
+
+    label = plain["label"]
+    return {"lines": {k: [coords(l) for l in v] for k, v in plain["lines"].items()},
+            "areas": {k: [area(p) for p in v] for k, v in plain["areas"].items()},
+            "frame": [coords(l) for l in (plain["frame"] and plain["frame"].exterior, plain["panel_border"])
+                      if l is not None],
+            "label": label and label["preview"].replace(label["color"], "currentColor")}
 
 
 def embroidery_stats(path):
@@ -304,10 +331,8 @@ def existing_job(req):
     return None
 
 
-@app.post("/api/jobs")
-def create_job(req: JobRequest):
-    if req.format not in FORMATS:
-        raise HTTPException(400, f"Unknown format: {req.format}")
+def checked(req):
+    """(style, real-world height of the map in m), or a 400 response."""
     try:
         style = load_style(req.style, req.overrides)
     except (ValueError, KeyError, TypeError) as e:
@@ -319,6 +344,37 @@ def create_job(req: JobRequest):
     height_m = req.width_m * map_h / map_w
     if not source.covers(bbox_around(req.lat, req.lon, req.width_m, height_m)):
         raise HTTPException(400, "The section lies (partly) outside the available OSM data.")
+    return style, height_m
+
+
+@app.post("/api/preview")
+def preview(req: JobRequest):
+    style, height_m = checked(req)
+    key = req.model_dump_json(exclude={"format"})
+    # a few at a time; whoever waited for the same section gets it from the cache
+    if not preview_slots.acquire(timeout=25):
+        raise HTTPException(503, "The server is busy")
+    try:
+        body = previews.get(key)
+        if body is None:
+            body = json.dumps(preview_geometry(req, style, height_m), separators=(",", ":")).encode()
+            previews[key] = body
+            while len(previews) > PREVIEWS:
+                previews.popitem(last=False)
+    except SourceError as e:
+        raise HTTPException(502, f"Could not load map data: {e}")
+    except LetteringError as e:
+        raise HTTPException(400, f"Label: {e}")
+    finally:
+        preview_slots.release()
+    return Response(body, media_type="application/json")
+
+
+@app.post("/api/jobs")
+def create_job(req: JobRequest):
+    if req.format not in FORMATS:
+        raise HTTPException(400, f"Unknown format: {req.format}")
+    style, _ = checked(req)
     with jobs_lock:
         job = existing_job(req)
         if job is None:
@@ -350,7 +406,7 @@ def short_link(name: str):
     r = JobRequest(**json.loads(path.read_text()))
     s = base64.urlsafe_b64encode(json.dumps(r.overrides, separators=(",", ":")).encode()).decode().rstrip("=")
     query = urllib.parse.urlencode({"w": f"{r.width_m:g}", "size": f"{r.size_w:g}x{r.size_h:g}",
-                                    "f": r.format, "p": r.style, "s": s})
+                                    "f": r.format, "p": r.style, "s": s, "v": "stitches"})
     # relative, so it also works below a path prefix such as /stitching/
     return RedirectResponse(f"./#map=0/{r.lat}/{r.lon}&{query}", headers={"Cache-Control": "no-cache"})
 

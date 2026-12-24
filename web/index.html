@@ -35,6 +35,24 @@
   #panelBox { position: absolute; z-index: 451; pointer-events: none; border: 2px dashed #1f5fa8; border-radius: 2px;
               background: rgba(255, 255, 255, .8); color: #1d1d1b; display: flex; align-items: center; justify-content: center;
               text-align: center; white-space: pre-line; font-weight: 700; font-size: 13px; line-height: 1.2; overflow: hidden; }
+  #stitchBox { position: absolute; z-index: 452; pointer-events: none; background: var(--fabric); transition: opacity .2s; }
+  #stitchBox.stale { opacity: .6; }
+  .zooming #stitchBox, .zooming #frameBox, .zooming #panelBox {  /* like Leaflet's own zoom animation */
+    transition: left .25s cubic-bezier(0,0,.25,1), top .25s cubic-bezier(0,0,.25,1),
+                width .25s cubic-bezier(0,0,.25,1), height .25s cubic-bezier(0,0,.25,1); }
+  #loading { position: absolute; z-index: 1000; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+             padding: 8px 14px; border-radius: 8px; background: var(--panel); color: var(--text); white-space: nowrap;
+             font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 1px 6px rgba(0, 0, 0, .3); }
+  #stitchBox svg, #stitchBox img { position: absolute; display: block; }
+  #stitchBox svg { inset: 0; width: 100%; height: 100%; }
+  #stitchBox .hi { stroke: var(--c); }
+  #stitchBox .lo { stroke: color-mix(in srgb, var(--c), #000 32%); }
+  #stitchBox .fab { stroke: var(--fabric); }
+  #view { position: absolute; z-index: 1000; top: 10px; right: 10px; margin: 0; background: var(--panel); }
+  #view, #viewNote { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #view button { padding: 7px 14px; }
+  #viewNote { position: absolute; z-index: 1000; bottom: 8px; left: 10px; max-width: 50%; padding: 3px 8px; border-radius: 6px;
+              background: var(--panel); color: var(--text); font-size: 13px; }
   #frameBox::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px;
                      margin: -4px 0 0 -4px; border: 2px solid #1f5fa8; border-radius: 50%; }
   h1 { font-size: 19px; margin: 0 0 2px; }
@@ -61,15 +79,10 @@
   .seg button { flex: 1; border: none; border-radius: 0; padding: 7px; }
   .seg button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
   #status { font-size: 14px; margin: 10px 0 0; }
-  #status.busy::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%;
+  #status.busy::before, #loading::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%;
                          border: 2px solid var(--accent); border-right-color: transparent; animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(1turn); } }
-  @media (prefers-reduced-motion: reduce) { #status.busy::before { animation: none; } }
-  .tabs { display: flex; gap: 6px; margin: 12px 0 8px; }
-  .tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-  .preview { background: var(--fabric); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; text-align: center; }
-  .preview img { max-width: 100%; display: block; margin: 0 auto; }
-  .preview .empty { color: #8a877e; font-size: 13px; padding: 40px 0; }
+  @media (prefers-reduced-motion: reduce) { #status.busy::before, #loading::before { animation: none; } }
   .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
   .stat { background: var(--bg); border-radius: 8px; padding: 8px 10px; }
   .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
@@ -171,7 +184,7 @@
     </label>
     <p class="hint">Buildings and building blocks with a smaller area on the fabric are left out.</p>
     <div class="row" style="margin-top:8px">
-      <label class="check" style="flex:0 0 auto"><input type="color" id="fabric"> Fabric color (preview)</label>
+      <label class="check" style="flex:0 0 auto"><input type="color" id="fabric"> Fabric color</label>
       <button type="button" id="resetStyle" style="flex:0 0 auto;font-size:13px">Reset</button>
     </div>
     <p class="hint" id="threadCount"></p>
@@ -200,11 +213,6 @@
 
   <section id="result" hidden>
     <h2>Result</h2>
-    <div class="tabs">
-      <button type="button" data-tab="png" aria-pressed="true">Stitch preview</button>
-      <button type="button" data-tab="svg" aria-pressed="false">Quick view</button>
-    </div>
-    <div class="preview"><div id="previewBox"><div class="empty">Preview coming …</div></div></div>
     <div class="stats" id="stats"></div>
     <div class="threads" id="threads"></div>
     <p class="hint" id="dataSource"></p>
@@ -226,12 +234,19 @@
   <p id="status" role="status" hidden></p>
 </div>
 </aside>
-<div id="map"></div>
+<div id="map">
+  <div class="seg" id="view" role="group" aria-label="View">
+    <button type="button" data-v="map" aria-pressed="true">Map</button>
+    <button type="button" data-v="stitches" aria-pressed="false">Embroidery</button>
+  </div>
+  <div id="viewNote" hidden></div>
+  <div id="loading" role="status" hidden></div>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const state = { orient: "landscape", tab: "png", job: null, bounds: null, styles: null, style: null, open: new Set() };
+const state = { orient: "landscape", view: "map", job: null, bounds: null, styles: null, style: null, open: new Set() };
 const STITCH_LABELS = { satin: "Satin", run: "Running stitch", track: "Track", tatami: "Fill", contour: "Contour fill", outline: "Outline",
                         lettering: "Lettering" };
 const POSITION_LABELS = { left: "Left of the map", right: "Right of the map", top: "Above the map", bottom: "Below the map" };
@@ -250,7 +265,10 @@ const NAMES_FIELD = ["names", "Buildings: OSM name or short name, one per line"]
 const esc = v => String(v).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const START = [52.498751, 13.381239];
 
-const map = L.map("map", { zoomSnap: 0.25 }).setView(START, 15);
+const map = L.map("map", {
+  zoomSnap: 0.25,
+  // zoom around the center, not the pointer: the section stays the same and the preview stays valid
+  scrollWheelZoom: "center", doubleClickZoom: "center", touchZoom: "center" }).setView(START, 15);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
 }).addTo(map);
@@ -261,6 +279,12 @@ map.getContainer().appendChild(frameBox);
 const panelBox = document.createElement("div");  // label panel next to the frame
 panelBox.id = "panelBox";
 map.getContainer().appendChild(panelBox);
+const stitchBox = document.createElement("div");  // the embroidery, lies on the map where it was computed for
+stitchBox.id = "stitchBox"; stitchBox.hidden = true;
+map.getContainer().appendChild(stitchBox);
+// geometry for the live preview, the place it is for, and what is shown right now
+const live = { data: null, key: null, section: null, place: null, shown: null, drawn: null, wanted: null, ctrl: null, timer: null };
+for (const el of [$("#view"), $("#viewNote")]) L.DomEvent.disableClickPropagation(el);
 
 function sizeMm() {
   let w, h;
@@ -283,9 +307,17 @@ function frameBounds(center) {
   const dlat = hm / 2 / 111320, dlon = wm / 2 / (111320 * Math.cos(center.lat * Math.PI / 180));
   return L.latLngBounds([center.lat - dlat, center.lng - dlon], [center.lat + dlat, center.lng + dlon]);
 }
+let zoomingTo = null;  // target of a running zoom animation, so the boxes move along with the map
+function toPx(latlng) {
+  if (!zoomingTo) return map.latLngToContainerPoint(latlng);
+  const { center, zoom } = zoomingTo;
+  return map.project(latlng, zoom).subtract(map.project(center, zoom)).add(map.getSize().divideBy(2));
+}
+map.on("zoomanim", e => { zoomingTo = e; map.getContainer().classList.add("zooming"); update(); });
+map.on("zoomend", () => { zoomingTo = null; map.getContainer().classList.remove("zooming"); });
 function update() {
   const c = map.getCenter(), [w, h] = sizeMm(), [mw, mh] = mapSizeMm(), wm = +$("#width").value, mpm = wm / Math.max(mw, 10);
-  const fb = frameBounds(c), nw = map.latLngToContainerPoint(fb.getNorthWest()), se = map.latLngToContainerPoint(fb.getSouthEast());
+  const fb = frameBounds(c), nw = toPx(fb.getNorthWest()), se = toPx(fb.getSouthEast());
   Object.assign(frameBox.style, { left: `${nw.x}px`, top: `${nw.y}px`, width: `${se.x - nw.x}px`, height: `${se.y - nw.y}px` });
   const p = labelPanel();
   panelBox.hidden = !p;
@@ -307,6 +339,7 @@ function update() {
   if (mpm < 3) warn.push("Very small section: roads are drawn too narrow in proportion.");
   if (state.bounds && !state.bounds.contains(frameBounds(c))) warn.push("The frame extends beyond the data area (dashed).");
   $("#scaleWarn").hidden = !warn.length; $("#scaleWarn").innerHTML = warn.join("<br>");
+  placeStitches();
   syncUrl();
 }
 function fit() {  // zoom so that the frame and the label panel (on either side, the frame stays centered) fit
@@ -320,8 +353,8 @@ function fit() {  // zoom so that the frame and the label panel (on either side,
       : L.latLngBounds([fb.getSouth() - dlat, fb.getWest()], [fb.getNorth() + dlat, fb.getEast()]);
   }
   // not fitBounds: it would shift the center slightly, depending on the screen
-  const pad = Math.min(40, map.getSize().x / 16);
-  map.setView(c, map.getBoundsZoom(b, false, L.point(2 * pad, 2 * pad)), { animate: false });
+  const pad = Math.min(40, map.getSize().x / 16);  // above and below, leave room for the view switch and the notes
+  map.setView(c, map.getBoundsZoom(b, false, L.point(2 * pad, 2 * Math.max(pad, 52))), { animate: false });
 }
 
 map.on("move zoom zoomend moveend resize", update);
@@ -346,7 +379,7 @@ function applyPreset(id) {
 function showStyle() {
   $("#presetDesc").textContent = state.style.description;
   $("#fabric").value = state.style.fabric.color;
-  $(".preview").style.setProperty("--fabric", state.style.fabric.color);
+  stitchBox.style.setProperty("--fabric", state.style.fabric.color);
   $("#routing").value = state.style.routing.mode;
   $("#minBuilding").value = state.style.generalization.min_building;
   renderLayers();
@@ -390,6 +423,14 @@ function renderLayers() {
   $("#threadCount").textContent = `${colors.size} thread ${colors.size === 1 ? "color" : "colors"} · layers of the same color are stitched without a color change.`;
   update();
 }
+$("#layers").addEventListener("input", e => {  // while the color picker is open
+  if (e.target.dataset.f !== "color") return;
+  const name = e.target.closest("[data-layer]").dataset.layer;
+  state.style.layers[name].color = e.target.value;
+  setView("stitches");
+  stitchBox.querySelector(`[data-l=${name}]`)?.style.setProperty("--c", e.target.value);
+  syncUrl();
+});
 $("#layers").addEventListener("change", e => {
   const row = e.target.closest("[data-layer]"), f = e.target.dataset.f;
   if (!row || !f) return;
@@ -397,6 +438,7 @@ $("#layers").addEventListener("change", e => {
   const t = e.target;
   cfg[f] = t.type === "checkbox" ? t.checked : t.type === "number" || f === "repeats" ? +t.value
     : f === "names" ? t.value.split("\n").map(v => v.trim()).filter(Boolean) : t.value;
+  setView("stitches");
   renderLayers();
   if (row.dataset.layer === "label") fit();
 });
@@ -406,15 +448,16 @@ $("#layers").addEventListener("click", e => {
   state.open.has(name) ? state.open.delete(name) : state.open.add(name);
   renderLayers();
 });
-$("#preset").addEventListener("change", () => applyPreset($("#preset").value));
-$("#resetStyle").addEventListener("click", () => applyPreset($("#preset").value));
+for (const [el, ev] of [["#preset", "change"], ["#resetStyle", "click"]])
+  $(el).addEventListener(ev, () => { setView("stitches"); applyPreset($("#preset").value); });
 $("#fabric").addEventListener("input", () => {
   state.style.fabric.color = $("#fabric").value;
-  $(".preview").style.setProperty("--fabric", state.style.fabric.color);
+  setView("stitches");
+  stitchBox.style.setProperty("--fabric", state.style.fabric.color);
   syncUrl();
 });
 $("#routing").addEventListener("change", () => { state.style.routing.mode = $("#routing").value; syncUrl(); });
-$("#minBuilding").addEventListener("change", () => { state.style.generalization.min_building = Math.max(0, +$("#minBuilding").value); syncUrl(); });
+$("#minBuilding").addEventListener("change", () => { state.style.generalization.min_building = Math.max(0, +$("#minBuilding").value); setView("stitches"); syncUrl(); });
 function updateLogoLink() {
   const fmt = $("#format").value;
   $("#logoLink").href = `logo.${fmt}`;
@@ -439,9 +482,17 @@ function diff(a, b) {  // what a changes relative to b
   for (const k in a) { const x = diff(a[k], b?.[k]); if (x !== undefined) d[k] = x; }
   return Object.keys(d).length ? d : undefined;
 }
-function merge(target, src) {  // apply a diff, ignoring keys the style does not know (e.g. from old links)
-  for (const [k, v] of Object.entries(isObj(src) ? src : {}))
-    if (k in target) target[k] = isObj(v) && isObj(target[k]) ? merge(target[k], v) : v;
+function merge(target, src) {
+  // apply a diff; it may come from a link, so keys the style does not know (e.g. from old links),
+  // values of another type and invalid colors are ignored
+  const isHex = v => /^#[0-9a-f]{6}$/i.test(v);
+  for (const [k, v] of Object.entries(isObj(src) ? src : {})) {
+    if (!Object.hasOwn(target, k)) continue;
+    const old = target[k];
+    if (isObj(old)) { if (isObj(v)) merge(old, v); }
+    else if (Array.isArray(old)) { if (Array.isArray(v)) target[k] = v.filter(x => typeof x === "string"); }
+    else if (typeof v === typeof old && (!isHex(old) || isHex(v))) target[k] = v;
+  }
   return target;
 }
 const b64url = {
@@ -462,7 +513,7 @@ function fromHash(hash) {
   else [lat, lon] = num(p.get("c"));  // links from before 2026-11-21
   let overrides = {};
   try { if (p.get("s")) overrides = JSON.parse(b64url.dec(p.get("s"))); } catch { /* broken link: keep the preset */ }
-  return { job: p.get("job"), zoom, lat, lon, width_m: +p.get("w"), size_w, size_h, format: p.get("f"), style: p.get("p"), overrides };
+  return { job: p.get("job"), zoom, lat, lon, width_m: +p.get("w"), size_w, size_h, format: p.get("f"), style: p.get("p"), view: p.get("v"), overrides };
 }
 function setSelect(el, v) {
   const ok = [...el.options].some(o => o.value === v);
@@ -491,10 +542,12 @@ function restore(s) {  // s: a job request or fromHash() result; missing values 
 let syncTimer;
 function syncUrl(now) {
   if (!state.ready) return;
+  refreshStitches();
   clearTimeout(syncTimer);
   const write = () => {
     let h = toHash(settings());
     if (state.job && h === state.jobHash) h += `&job=${state.job}`;
+    if (state.view === "stitches") h += "&v=stitches";
     history.replaceState(null, "", `#map=${+map.getZoom().toFixed(2)}/${h}`);
   };
   now ? write() : syncTimer = setTimeout(write, 250);
@@ -534,6 +587,7 @@ getJson("api/styles").then(async s => {
   }
   restore(job?.request ? { ...job.request, zoom: link.zoom } : link);
   state.ready = true;
+  if (job || link.view === "stitches") setView("stitches");
   setStatus("");
   $("#go").disabled = false;
   if (job) {
@@ -612,6 +666,7 @@ async function poll() {
       state.polling = false;
       setStatus("");
       $("#go").disabled = false;
+      setView("stitches"); refreshStitches();
       $("#result").scrollIntoView({ block: "start" });
       return;
     }
@@ -622,8 +677,7 @@ async function poll() {
 
 function showResult(j) {
   $("#result").hidden = false;
-  state.files = j.files;
-  renderPreview();
+  state.final = j.status === "done" ? { hash: state.jobHash, src: j.files.png } : null;
   const g = j.geometry, r = j.result, num = (v, d = 1) => v.toLocaleString("en-US", { maximumFractionDigits: d });
   const tiles = r ? [
     [num(r.stitches), "Stitches"], [`~${r.minutes} min`, "Stitching time (est.)"],
@@ -642,25 +696,149 @@ function showResult(j) {
     <a href="${f.plain_svg}" download="map_plain.svg">Plain SVG (for your own edits)</a>
     <a href="${f.zip}" download>Everything as ZIP (incl. SVG for Inkscape)</a>` : "";
 }
+
+// ---- Embroidery view: the stitches drawn in the browser from the generalized map (api/preview), so
+// colors, spacings etc. show at once; the server is only asked when the geometry may change.
+// After "Create", Ink/Stitch's own picture takes its place until a setting changes.
+const COSMETIC = new Set(["color", "fabric", "routing", "format", "row_spacing", "angle", "density", "stitch_length",
+                          "tie_spacing", "underlay"]);
+const sectionKey = s => [s.lat, s.lon, s.width_m, s.size_w, s.size_h].join();
+const geometryKey = s => JSON.stringify(s, (k, v) => COSMETIC.has(k) ? undefined : v);
+
+function setView(v) {
+  if (state.view === v) return;
+  state.view = v;
+  for (const x of $("#view").children) x.setAttribute("aria-pressed", x.dataset.v === v);
+  refreshStitches(); syncUrl();
+}
+$("#view").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
+function note(text, busy = false) {  // what the frame shows; while waiting, in the middle of it
+  for (const [el, on] of [["#viewNote", !busy], ["#loading", busy]]) { $(el).textContent = text; $(el).hidden = !on || !text; }
+}
+
+function currentPlace() {  // what placeStitches() needs to find the embroidery on the map again
+  const c = map.getCenter();
+  return { b: frameBounds(c), map: mapSizeMm(), size: sizeMm(), panel: labelPanel() };
+}
+function placeStitches() {
+  const p = live.shown;
+  if (stitchBox.hidden || !p) return;
+  const nw = toPx(p.b.getNorthWest()), se = toPx(p.b.getSouthEast());
+  const kx = (se.x - nw.x) / p.map[0], ky = (se.y - nw.y) / p.map[1], side = p.panel?.[0], mm = p.panel?.[1];
+  Object.assign(stitchBox.style, { left: `${nw.x - (side === "left" ? mm * kx : 0)}px`, top: `${nw.y - (side === "top" ? mm * ky : 0)}px`,
+                                   width: `${p.size[0] * kx}px`, height: `${p.size[1] * ky}px` });
+}
+function show(html, id, place) {
+  live.shown = place; stitchBox.hidden = false;
+  if (live.drawn !== id) { stitchBox.innerHTML = html(); live.drawn = id; }
+  placeStitches();
+}
+function refreshStitches() {
+  if (!state.ready) return;
+  clearTimeout(live.timer);
+  if (state.view === "map") { stitchBox.hidden = true; note(""); live.ctrl?.abort(); live.wanted = null; return; }
+  live.timer = setTimeout(() => {
+    const s = settings(), key = geometryKey(s), f = state.final;
+    if (f && f.hash === toHash(s)) {
+      live.ctrl?.abort(); live.wanted = null;
+      stitchBox.classList.remove("stale");
+      show(() => `<img src="${f.src}" alt="Stitch simulation" onload="fitPicture(this)" onerror="retryImage(this)">`, f.src, currentPlace());
+      note("Stitch simulation by Ink/Stitch");
+      return;
+    }
+    // with the geometry at hand, even if outdated, the style shows at once
+    if (live.data) show(drawStitches, live.key + JSON.stringify(s.overrides), live.place);
+    // see-through only if the frame has moved on from the section shown
+    stitchBox.classList.toggle("stale", sectionKey(s) !== live.section);
+    if (key === live.key) { live.ctrl?.abort(); live.wanted = null; note("Live preview, simplified"); return; }
+    if (key === live.wanted) return;
+    live.ctrl?.abort();
+    live.wanted = key;
+    note("Drawing the preview …", true);
+    live.timer = setTimeout(() => loadGeometry(s, key), 450);  // not while the map is still being moved
+  }, 120);
+}
+async function loadGeometry(s, key) {
+  const ctrl = live.ctrl = new AbortController(), place = currentPlace();
+  const failed = (text, busy) => { if (live.wanted === key) note(text, busy); };
+  for (let wait = 1500; live.wanted === key; wait = Math.min(wait * 1.6, 10000)) {
+    try {
+      const r = await fetch("api/preview", { method: "POST", signal: ctrl.signal, body: JSON.stringify(s),
+                                             headers: { "Content-Type": "application/json" } });
+      const d = await r.json();
+      if (live.wanted !== key) return;
+      if (r.ok) {
+        Object.assign(live, { data: d, key, place, section: sectionKey(s), wanted: null });
+        refreshStitches();
+        return;
+      }
+      if (r.status < 500) return failed(typeof d.detail === "string" ? d.detail : "No preview for these settings.");
+    } catch { if (ctrl.signal.aborted) return; }
+    failed("No preview at the moment – trying again …", true);
+    await sleep(wait);
+  }
+}
+function fitPicture(img) {  // 200 dpi, cropped to the stitches, which are centered in the hoop
+  const [w, h] = live.shown.size, pw = img.naturalWidth / 200 * 25.4 / w * 100, ph = img.naturalHeight / 200 * 25.4 / h * 100;
+  Object.assign(img.style, { width: `${pw}%`, height: `${ph}%`, left: `${(100 - pw) / 2}%`, top: `${(100 - ph) / 2}%` });
+}
 function retryImage(img) {  // on a bad connection
   const n = +(img.dataset.tries || 0) + 1, src = img.src;
   if (n > 5) return;
   img.dataset.tries = n;
   setTimeout(() => { img.src = src; }, 1500 * n);
 }
-function renderPreview() {
-  const f = state.files || {};
-  const src = state.tab === "png" ? f.png : f.preview_svg;
-  if (src && $("#previewBox img")?.getAttribute("src") === src) return;  // called on every poll
-  $("#previewBox").innerHTML = src ? `<img src="${src}" alt="Embroidery preview" onerror="retryImage(this)">`
-    : `<div class="empty">Computing stitch preview … see the quick view in the meantime.</div>`;
+
+function drawStitches() {
+  const L = state.style.layers, d = live.data, [w, h] = live.place.size;
+  const path = (dd, cls, width, extra = "") => `<path d="${dd}" class="${cls}" stroke-width="${width}" ${extra}/>`;
+  const line = pts => "M" + pts.map(p => p.join(" ")).join("L");
+  const run = (dd, cfg) => {  // single stitches, thicker the more often they are repeated
+    const t = { 1: 0.28, 3: 0.45, 5: 0.6 }[cfg.repeats], n = cfg.stitch_length;
+    return path(dd, "lo", t) + path(dd, "hi", t, `stroke-dasharray="${n * 0.86} ${n * 0.14}"`);
+  };
+  const shift = (pts, by) => pts.map((p, i) => {  // parallel line: a rail of a track
+    const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)], n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(p[0] - (b[1] - a[1]) / n * by).toFixed(2), (p[1] + (b[0] - a[0]) / n * by).toFixed(2)];
+  });
+  const group = (name, body) => `<g data-l="${name}" style="--c:${L[name].color}">${body}</g>`;
+  const areas = [], runs = [], satins = [];
+  for (const [name, polys] of Object.entries(d.areas)) {
+    const cfg = L[name];
+    if (!cfg.enabled || !polys.length) continue;
+    const all = polys.map(p => p[0]).join(" "), rs = cfg.row_spacing, sl = cfg.stitch_length;
+    if (cfg.stitch === "outline") runs.push(group(name, run(all, cfg)));
+    else if (cfg.stitch === "tatami") {
+      // three rows with the needle points staggered
+      const rows = [0, 1, 2].map(k => { const r = `M0 ${(k + 0.5) * rs}H${sl}`;
+        return path(r, "lo", 0.36) + path(r, "hi", 0.36, `stroke-dasharray="${sl - 0.2} 0.2" stroke-dashoffset="${k * sl / 3}"`); }).join("");
+      areas.push(group(name, `<pattern id="p-${name}" patternUnits="userSpaceOnUse" width="${sl}" height="${3 * rs}"
+        patternTransform="rotate(${-cfg.angle})">${rows}</pattern><path d="${all}" fill="url(#p-${name})" fill-rule="evenodd"/>`));
+    } else {  // contour: strokes of the outline, ever narrower, in turn in thread and fabric color, clipped to the area
+      areas.push(group(name, polys.map(([dd, radius], i) => {
+        const id = `${name}-${i}`, use = (cls, width) => `<use href="#${id}" class="${cls}" stroke-width="${width}"/>`;
+        let out = "";
+        for (let k = Math.min(Math.floor(radius / rs), 60); k >= 0; k--)
+          out += use("hi", 2 * k * rs + 0.3) + (k ? use("fab", 2 * k * rs - 0.3) : "");
+        return `<clipPath id="c-${id}"><path d="${dd}" clip-rule="evenodd"/></clipPath><defs><path id="${id}" d="${dd}"/></defs><g clip-path="url(#c-${id})">${out}</g>`;
+      }).join("")));
+    }
+  }
+  for (const [name, lines] of Object.entries(d.lines).reverse()) {  // higher classes on top
+    const cfg = L[name], all = lines.map(line).join("");
+    if (!cfg.enabled || !lines.length) continue;
+    if (cfg.stitch === "satin")
+      satins.push(group(name, path(all, "lo", cfg.width) + path(all, "hi", cfg.width, `stroke-dasharray="${cfg.density * 0.7} ${cfg.density * 0.3}"`)));
+    else if (cfg.stitch === "track")
+      runs.push(group(name, run(lines.map(l => line(shift(l, cfg.width / 2)) + line(shift(l, -cfg.width / 2))).join(""), cfg)
+        + path(all, "hi", cfg.width, `stroke-dasharray="0.3 ${cfg.tie_spacing - 0.3}"`)));
+    else runs.push(group(name, run(all, cfg)));
+  }
+  const label = d.label && L.label.enabled ? group("label", `<g style="color:var(--c)">${d.label}</g>`) : "";
+  const frame = L.frame.enabled ? group("frame", run(d.frame.map(line).join(""), L.frame)) : "";
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" fill="none" stroke-linejoin="round" role="img"
+    aria-label="Live preview of the embroidery">${areas.join("")}${runs.join("")}${satins.join("")}${label}${frame}</svg>`;
 }
-document.querySelector(".tabs").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  state.tab = b.dataset.tab;
-  for (const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-pressed", x === b);
-  renderPreview();
-});
 </script>
 </body>
 </html>

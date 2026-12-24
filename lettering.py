@@ -8,6 +8,7 @@ scale the text into the panel. Results are cached on disk, a call takes seconds.
 """
 import hashlib
 import io
+import itertools
 import json
 import lzma
 import math
@@ -17,6 +18,10 @@ import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from shapely.geometry import LineString, Point
+
+from svgflat import path_subpaths
 
 INKSTITCH_DIR = Path.home() / ".config/inkscape/extensions/inkstitch"
 INKSTITCH = INKSTITCH_DIR / "bin" / "inkstitch"
@@ -258,4 +263,35 @@ def without_commands(svg):
         for child in list(parent):
             if is_command(child):
                 parent.remove(child)
+    return ET.tostring(el, encoding="unicode")
+
+
+def drawn(svg, color, mm):
+    """For previews: satin columns, which are only two rails and some rungs, as filled
+    shapes with threads across. mm: size of one font unit on the fabric."""
+    el = ET.fromstring(without_commands(svg))
+    for e in el.iter(SVG + "path"):
+        if e.get("{%s}satin_column" % NS["inkstitch"], "").lower() != "true":
+            continue
+        subpaths = [LineString(p) for p, _ in path_subpaths(e.get("d")) if len(p) > 1]
+        if len(subpaths) < 2:
+            continue
+        # the rails are the pair that the other subpaths, the rungs, cross; in short columns
+        # the rungs can be longer than the rails
+        a, b = max(itertools.combinations(subpaths, 2), key=lambda ab: (
+            sum(r.intersects(ab[0]) and r.intersects(ab[1]) for r in subpaths if r is not ab[0] and r is not ab[1]),
+            not ab[0].intersects(ab[1]), ab[0].length + ab[1].length))
+        ends = [Point(l.coords[k]) for l in (a, b) for k in (0, -1)]
+        if ends[0].distance(ends[2]) + ends[1].distance(ends[3]) > ends[0].distance(ends[3]) + ends[1].distance(ends[2]):
+            b = b.reverse()
+        n = max(2, round(a.length * mm / 0.4))
+        threads = [(a.interpolate(k / n, normalized=True), b.interpolate(k / n, normalized=True)) for k in range(1, n)]
+        outline = " ".join(f"{x:.2f},{y:.2f}" for x, y in [*a.coords, *b.reverse().coords])
+        e.clear()
+        e.tag = SVG + "g"
+        ET.SubElement(e, SVG + "path", {"d": f"M {outline} Z", "fill": color, "stroke": color,
+                                        "stroke-width": f"{0.2 / mm:.2f}", "stroke-linejoin": "round"})
+        ET.SubElement(e, SVG + "path", {
+            "d": " ".join(f"M {p.x:.2f},{p.y:.2f} L {q.x:.2f},{q.y:.2f}" for p, q in threads),
+            "fill": "none", "stroke": "#000", "stroke-opacity": "0.3", "stroke-width": f"{0.12 / mm:.2f}"})
     return ET.tostring(el, encoding="unicode")

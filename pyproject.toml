@@ -12,6 +12,7 @@ dependencies = [
     "osmium>=4.3.2",
     "pyembroidery>=1.5.1",
     "pyproj>=3.8.0",
+    "scipy>=1.18.1",
     "shapely>=2.2.0",
     "uvicorn>=0.54.0",
 ]

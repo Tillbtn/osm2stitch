@@ -7,6 +7,7 @@ All dimensions in the code are in mm on the fabric.
 """
 import argparse
 import heapq
+import functools
 import json
 import math
 import subprocess
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from pyproj import Transformer
 import numpy as np
+from scipy.spatial import Voronoi
 import shapely
 from shapely import STRtree, wkt
 import networkx as nx
@@ -23,7 +25,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, nearest_points, polygonize, unary_union
 from xml.sax.saxutils import escape, quoteattr
 
-from lettering import INKSTITCH, colored, with_trim_after, without_commands
+from lettering import INKSTITCH, PX, colored, drawn, with_trim_after
 from lettering import render as render_text
 from style import AREA_LAYERS, LINE_LAYERS, ROUTING, load_style, set_path
 
@@ -146,14 +148,22 @@ def centerlines(lines, d, s):
     single point."""
     if not lines:
         return []
+    return list(_centerlines(shapely.to_wkb(shapely.geometrycollections(lines)), d, s["simplify"], s["min_line"]))
+
+
+@functools.lru_cache(maxsize=200)
+def _centerlines(wkb, d, simplify, min_line):
+    """The slowest step, cached: most style changes leave the lines of a section as they are."""
+    lines = lines_of(shapely.from_wkb(wkb))
     poly = unary_union([l.buffer(d) for l in lines]).simplify(d / 10)
-    # one diagram per connected part: the same skeleton, but much faster than
-    # one large diagram (e.g. many separate footpath networks)
-    parts = shapely.get_parts(poly)
-    pts = shapely.extract_unique_points(shapely.segmentize(shapely.boundary(parts), d / 3))
-    edges, part = shapely.get_parts(shapely.voronoi_polygons(pts, only_edges=True), return_index=True)
-    shapely.prepare(parts)
-    skeleton = unary_union(edges[shapely.contains_properly(parts[part], edges)])
+    # SciPy's diagram (Qhull) is many times faster than the one of GEOS
+    pts = np.unique(shapely.get_coordinates(shapely.segmentize(poly.boundary, d / 3)), axis=0)
+    diagram = Voronoi(pts)
+    ridges = np.array(diagram.ridge_vertices)
+    ends = diagram.vertices[ridges[(ridges >= 0).all(axis=1)]]  # without the infinite ones
+    edges = shapely.linestrings(ends[(ends[:, 0] != ends[:, 1]).any(axis=1)])
+    shapely.prepare(poly)
+    skeleton = unary_union(edges[shapely.contains_properly(poly, edges)])
 
     # prune the skeleton's spurs (towards the corners of the buffer area)
     for _ in range(6):
@@ -168,7 +178,7 @@ def centerlines(lines, d, s):
         if len(keep) == len(pieces):
             break
         skeleton = unary_union(keep)
-    return [l.simplify(s["simplify"]) for l in lines_of(shapely.line_merge(skeleton)) if l.length >= s["min_line"]]
+    return tuple(l.simplify(simplify) for l in lines_of(shapely.line_merge(skeleton)) if l.length >= min_line)
 
 
 def cut_lines(lines, cutter, s):
@@ -799,13 +809,15 @@ def label_item(style, panel):
     svg = with_trim_after(colored(text["svg"], lab["color"]))
     transform = f'transform="translate({tx:.3f},{ty:.3f}) scale({k:.4f})"'
     return {"kind": "raw", "svg": f'<g inkscape:label="Label" {transform}>{svg}</g>',
-            "preview": f'<g {transform}>{without_commands(svg)}</g>',
+            "preview": f'<g {transform}>{drawn(svg, lab["color"], k * PX)}</g>',
             "defs": text["defs"], "color": lab["color"], "layer": "label",
             "scale": k, "min_scale": text["font"]["min_scale"], "height": k * (y1 - y0)}
 
 
-def build(data, width_m, w_mm, h_mm, style, margin=None):
-    """margin: inset of the frame from the document edge in mm (default: edge_margin).
+def generalize(data, width_m, w_mm, h_mm, style, margin=None):
+    """The map in mm on the fabric before conversion to stitches: {"lines": {layer:
+    centerlines}, "areas": {layer: polygons}, "frame", "panel_border", "label"}.
+    margin: inset of the frame from the document edge in mm (default: edge_margin).
     w_mm x h_mm is the whole embroidery; with a label, the map takes the rest."""
     s = {**style["generalization"], **ROUTING[style["routing"]["mode"]]}
     L = style["layers"]
@@ -927,10 +939,20 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
     border = panel_border(panel, frame) if panel is not None and "frame" in enabled else None
     label = label_item(style, panel) if panel is not None else None
 
-    # Generalized geometry before conversion to stitches, for the plain SVG
-    plain = {"lines": {name: lines[name] for name in LINE_LAYERS if name in enabled},
-             "areas": {name: polys_of(areas[name]) for name in AREA_LAYERS if name in enabled},
-             "frame": frame if "frame" in enabled else None, "panel_border": border, "label": label}
+    return {"lines": {name: lines[name] for name in LINE_LAYERS if name in enabled},
+            "areas": {name: polys_of(areas[name]) for name in AREA_LAYERS if name in enabled},
+            "frame": frame if "frame" in enabled else None, "panel_border": border, "label": label}
+
+
+def build(data, width_m, w_mm, h_mm, style, margin=None):
+    """Stitch objects in stitching order, statistics and the generalized map (see
+    generalize, also for the parameters)."""
+    s = {**style["generalization"], **ROUTING[style["routing"]["mode"]]}
+    L = style["layers"]
+    enabled = {name for name, cfg in L.items() if cfg["enabled"]}
+    plain = generalize(data, width_m, w_mm, h_mm, style, margin)
+    lines = {name: plain["lines"].get(name, []) for name in LINE_LAYERS}
+    frame, border, label = plain["frame"], plain["panel_border"], plain["label"]
 
     # Create objects; coordinates rounded so they lie exactly on network nodes
     net_lines = []
@@ -954,7 +976,7 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
         cfg = L[name]
         if name not in enabled:
             continue
-        polys = polys_of(areas[name])
+        polys = plain["areas"][name]
         if cfg["stitch"] == "outline":
             rings = [r for p in polys for r in [p.exterior, *p.interiors]]
             runs += add_lines(rings, "run", cfg, ring=True, layer=name, **run_kw(cfg))
@@ -966,7 +988,7 @@ def build(data, width_m, w_mm, h_mm, style, margin=None):
                                 stitch_length=cfg["stitch_length"], underlay=cfg["underlay"],
                                 strategy=1 if contour and spiral_ok(p, cfg["row_spacing"]) else None)
                       for p in polys]
-    park = areas["green"].buffer(0.3)
+    park = unary_union(plain["areas"].get("green", [])).buffer(0.3)
     shapely.prepare(park)
     for name in LINE_LAYERS:
         cfg = L[name]

@@ -19,6 +19,12 @@ Pick a section on the map, choose hoop size, scale and style, and download the
 embroidery file, a plain SVG, or a ZIP with everything (embroidery file, both
 SVGs, preview, style settings, attribution).
 
+The view `Embroidery` shows a live preview inside the frame: the server generalizes
+the map (`/api/preview`, without routing and Ink/Stitch), the browser draws the
+stitches on it. Colors, stitch lengths, spacings and angles therefore change at once;
+anything that affects the geometry, such as line widths or layers, is fetched again.
+Once the embroidery file is created, Ink/Stitch's own simulation takes its place.
+
 - `map.svg` is the Ink/Stitch file exactly as stitched: stitch parameters, travel
   paths and stitch order.
 - `map_plain.svg` is the generalized map before conversion to stitches: one
