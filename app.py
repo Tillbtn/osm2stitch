@@ -7,6 +7,7 @@
 import argparse
 import base64
 import collections
+import functools
 import json
 import math
 import re
@@ -30,7 +31,7 @@ import shapely
 
 from lettering import LetteringError, available_fonts
 from osm2stitch import (OSM_RIGHTS, OSM_SOURCE, build, edge_margin, generalize, has_label, inkstitch_cmd,
-                        inkstitch_version, map_size, path_d_poly, strip_spirals, write_plain_svg, write_preview_svg, write_svg)
+                        inkstitch_version, label_item, label_panel, map_size, path_d_poly, strip_spirals, write_plain_svg, write_preview_svg, write_svg)
 from osmindex import Index
 from sources import FallbackSource, PostpassSource, SourceError, bbox_around
 from style import LABEL_POSITIONS, LAYERS, RANGES, ROUTING, STITCHES, layer_type, list_presets, load_style
@@ -132,15 +133,35 @@ pending = JobQueue()
 source = None  # Index, PostpassSource or FallbackSource
 
 
-previews: collections.OrderedDict[str, bytes] = collections.OrderedDict()
+previews: collections.OrderedDict[str, tuple[float, bytes]] = collections.OrderedDict()  # key: (time, response)
+# style values that do not change the generalized map, see preview_geometry
+COSMETIC = {"color", "row_spacing", "angle", "density", "stitch_length", "tie_spacing", "underlay"}
 preview_slots = threading.Semaphore(2)
+
+
+@functools.lru_cache(maxsize=12)
+def section_data(lat, lon, width_m, height_m, _hour):
+    """Map data for the preview, parsed: changing the style asks for the same section again and again."""
+    return source.query(lat, lon, width_m, height_m)
+
+
+def preview_key(req, style):
+    def geometric(v):
+        if isinstance(v, dict):
+            return {k: geometric(x) for k, x in v.items() if k not in COSMETIC}
+        return float(v) if isinstance(v, int) else v  # 18 and 18.0 are the same
+    layers = dict(style["layers"])
+    # of the label, only the room it takes; the text is added to the finished map
+    layers["label"] = {k: layers["label"][k] for k in ("position", "size")} if has_label(style) else None
+    return json.dumps([req.lat, req.lon, req.width_m, req.size_w, req.size_h,
+                       geometric({"layers": layers} | {k: style[k] for k in ("fabric", "generalization")})], sort_keys=True)
 
 
 def preview_geometry(req, style, height_m):
     """The generalized map for the live preview; the browser draws the stitches on it,
-    so colors, spacings and the like do not need a new request."""
-    data = source.query(req.lat, req.lon, req.width_m, height_m)
-    plain = generalize(data, req.width_m, req.size_w, req.size_h, style)
+    so colors, spacings and the like do not need a new request. Without the label."""
+    data = section_data(req.lat, req.lon, req.width_m, height_m, int(time.time() // 3600))
+    plain = generalize(data, req.width_m, req.size_w, req.size_h, style, with_label=False)
 
     def coords(line):
         return [[round(x, 2), round(y, 2)] for x, y in line.coords]
@@ -148,12 +169,17 @@ def preview_geometry(req, style, height_m):
     def area(p):  # [path, radius of the largest circle inside: how many contour lines fit]
         return [path_d_poly(p), round(shapely.maximum_inscribed_circle(p, tolerance=0.3).length, 1)]
 
-    label = plain["label"]
     return {"lines": {k: [coords(l) for l in v] for k, v in plain["lines"].items()},
             "areas": {k: [area(p) for p in v] for k, v in plain["areas"].items()},
             "frame": [coords(l) for l in (plain["frame"] and plain["frame"].exterior, plain["panel_border"])
-                      if l is not None],
-            "label": label and label["preview"].replace(label["color"], "currentColor")}
+                      if l is not None]}
+
+
+def preview_label(req, style):
+    if not has_label(style):
+        return None
+    label = label_item(style, label_panel(req.size_w, req.size_h, style), quick=True)
+    return label["preview"].replace(label["color"], "currentColor")
 
 
 def embroidery_stats(path):
@@ -347,27 +373,48 @@ def checked(req):
     return style, height_m
 
 
+def precompute_links():
+    """Keeps the previews of the short links ready, so they open at once."""
+    while True:
+        for path in sorted(LINKS_DIR.glob("*.json")):
+            try:
+                preview(JobRequest(**json.loads(path.read_text())), refresh=True)
+            except Exception:
+                traceback.print_exc()
+        time.sleep(REUSE_S / 2)
+
+
 @app.post("/api/preview")
-def preview(req: JobRequest):
+def preview_response(req: JobRequest):
+    body = preview(req)
+    try:
+        label = json.dumps(preview_label(req, checked(req)[0])).encode()
+    except LetteringError as e:
+        raise HTTPException(400, f"Label: {e}")
+    return Response(body[:-1] + b',"label":' + label + b"}", media_type="application/json")
+
+
+def preview(req, refresh=False):
     style, height_m = checked(req)
-    key = req.model_dump_json(exclude={"format"})
+    key = preview_key(req, style)
+    computed, body = previews.get(key, (0, None))
+    if body and not refresh and time.time() - computed < REUSE_S:
+        return body
     # a few at a time; whoever waited for the same section gets it from the cache
     if not preview_slots.acquire(timeout=25):
         raise HTTPException(503, "The server is busy")
     try:
-        body = previews.get(key)
-        if body is None:
+        computed, body = previews.get(key, (0, None))
+        if body is None or refresh or time.time() - computed >= REUSE_S:
             body = json.dumps(preview_geometry(req, style, height_m), separators=(",", ":")).encode()
-            previews[key] = body
+            previews[key] = time.time(), body
             while len(previews) > PREVIEWS:
                 previews.popitem(last=False)
     except SourceError as e:
         raise HTTPException(502, f"Could not load map data: {e}")
-    except LetteringError as e:
-        raise HTTPException(400, f"Label: {e}")
     finally:
         preview_slots.release()
-    return Response(body, media_type="application/json")
+    return body
 
 
 @app.post("/api/jobs")
@@ -438,6 +485,7 @@ def main():
     JOBS_DIR.mkdir(exist_ok=True)
     app.mount("/files", StaticFiles(directory=JOBS_DIR), name="files")
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=precompute_links, daemon=True).start()
     if args.small_lane:
         threading.Thread(target=worker, args=(True,), daemon=True).start()
     print(f"Data source: {source.describe()}")

@@ -6,6 +6,7 @@ back and forth and most fonts have no right-to-left variant); the lines are
 stacked and centered here, and the bounding box is measured so the caller can
 scale the text into the panel. Results are cached on disk, a call takes seconds.
 """
+import functools
 import hashlib
 import io
 import itertools
@@ -15,6 +16,7 @@ import math
 import re
 import subprocess
 import tempfile
+import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -147,17 +149,19 @@ def is_command(el):
             or el.tag == SVG + "use")
 
 
-def bbox(el, m=(1, 0, 0, 1, 0, 0)):
-    """Bounding box (x0, y0, x1, y1) of the stitched paths below el, or None."""
+def bbox(el, m=(1, 0, 0, 1, 0, 0), exact=False):
+    """Bounding box (x0, y0, x1, y1) of the stitched paths below el, or None. exact: of
+    the curves themselves instead of their control points."""
     m = mul(m, parse_transform(el.get("transform")))
     boxes = []
     if el.tag == SVG + "path" and not is_command(el):
-        pts = [(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]) for x, y in path_points(el.get("d"))]
+        pts = [(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]) for x, y in
+               ([q for s, _ in path_subpaths(el.get("d")) for q in s] if exact else path_points(el.get("d")))]
         if pts:
             xs, ys = zip(*pts)
             boxes.append((min(xs), min(ys), max(xs), max(ys)))
     for child in el:
-        if not is_command(child) and (b := bbox(child, m)):
+        if not is_command(child) and (b := bbox(child, m, exact)):
             boxes.append(b)
     if not boxes:
         return None
@@ -203,8 +207,53 @@ def _run_batch_lettering(lines, font_name):
         return [z.read(n) for n in names]
 
 
-def render(text, font):
-    """The text at 100 % as {"svg": <g> element as string, centered at x = 0,
+@functools.lru_cache(maxsize=None)
+def _glyphs(font):
+    """({character: (<g>, left edge, width)}, font.json) of a font; the glyphs' baseline is at y = 0."""
+    path = INKSTITCH_DIR / "fonts" / "src" / font
+    root = ET.fromstring(lzma.decompress((path / "ltr.svg.xz").read_bytes()))
+    guide = next(e for e in root.iter() if e.tag.endswith("}guide") and e.get(LABEL) == "baseline")
+    size = re.fullmatch(r"([\d.]+)(mm)?", root.get("height", "")) or [0, 0, None]
+    height = float(size[1]) / (PX if size[2] else 1)  # px
+    view = float(root.get("viewBox", "").split()[3]) if root.get("viewBox") else height
+    unit = height / view if view else 1  # px per unit of the drawing
+    baseline = view - float(guide.get("position").split(",")[1])
+    glyphs = {}
+    for g in root.iter(SVG + "g"):
+        if not (g.get(LABEL) or "").startswith("GlyphLayer-"):
+            continue
+        g.attrib.pop("style", None)  # display:none
+        if b := bbox(g, exact=True):
+            shift = f"translate({-b[0] * unit:.4f},{-baseline * unit:.4f}) scale({unit:.6f})"
+            g.set("transform", f"{shift} {g.get('transform', '')}".strip())
+            glyphs[g.get(LABEL)[len("GlyphLayer-"):]] = g, b[0] * unit, (b[2] - b[0]) * unit
+    return glyphs, json.loads(lzma.decompress((path / "font.json.xz").read_bytes()))
+
+
+def _compose(line, font):
+    """A line of text set from the glyphs of the font file with its advance widths and
+    kerning, like Ink/Stitch does, but in milliseconds. Without its commands and travel
+    stitches, so only for previews."""
+    glyphs, j = _glyphs(font)
+    out = ET.Element(SVG + "g", {"transform": f"scale({PX:.6f})"})
+    x, last = 0.0, None
+    for c in unicodedata.normalize("NFC", line):
+        g, left, width = glyphs.get(c) or glyphs.get(j.get("default_glyph")) or (None, 0, 0)
+        if c == " " or g is None:
+            x, last = x + (j.get("horiz_adv_x_space") or 20), None
+            continue
+        if last is not None:
+            x += left - j.get("kerning_pairs", {}).get(f"{last} {c}", 0)
+        ET.SubElement(out, SVG + "g", {"transform": f"translate({x:.4f},0)"}).append(g)
+        advance = j.get("horiz_adv_x_default")
+        x += j.get("horiz_adv_x", {}).get(c, width + left if advance is None else advance) - left
+        last = c
+    return out
+
+
+def render(text, font, quick=False):
+    """quick: set by _compose instead of Ink/Stitch, unless that result is cached.
+    The text at 100 % as {"svg": <g> element as string, centered at x = 0,
     first baseline at y = 0, in mm; "defs": symbols the commands refer to;
     "bbox": (x0, y0, x1, y1) in mm; "font": font_info}."""
     lines = text_lines(text)
@@ -219,11 +268,14 @@ def render(text, font):
 
     root = ET.Element(SVG + "g", {LABEL: "Label"})
     defs, boxes = [], []
-    for i, raw in enumerate(_run_batch_lettering(lines, info["name"])):
-        doc = ET.fromstring(raw)
-        if i == 0:
-            defs = [ET.tostring(s, encoding="unicode") for d in doc.iter(SVG + "defs") for s in d]
-        text_group = next((g for g in doc.iter(SVG + "g") if g.get(LETTERING) is not None), None)
+    for i, raw in enumerate(lines if quick else _run_batch_lettering(lines, info["name"])):
+        if quick:
+            text_group = _compose(raw, font)
+        else:
+            doc = ET.fromstring(raw)
+            if i == 0:
+                defs = [ET.tostring(s, encoding="unicode") for d in doc.iter(SVG + "defs") for s in d]
+            text_group = next((g for g in doc.iter(SVG + "g") if g.get(LETTERING) is not None), None)
         b = bbox(text_group) if text_group is not None else None
         if b is None:
             raise LetteringError(f"line {i + 1} has no glyphs in this font: {lines[i]}")
@@ -236,6 +288,8 @@ def render(text, font):
            "bbox": [min(b[0] for b in boxes), min(b[1] for b in boxes),
                     max(b[2] for b in boxes), max(b[3] for b in boxes)],
            "font": info}
+    if quick:
+        return out
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cached.write_text(json.dumps(out))
     return out

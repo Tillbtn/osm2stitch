@@ -786,6 +786,12 @@ def inset(rect, w_mm, h_mm, margin):
     return box(max(x0, margin), max(y0, margin), min(x1, w_mm - margin), min(y1, h_mm - margin))
 
 
+def label_panel(w_mm, h_mm, style, margin=None):
+    """The label panel inside the frame margin, None without a label."""
+    rect = layout(w_mm, h_mm, style)[1]
+    return inset(rect, w_mm, h_mm, edge_margin(style) if margin is None else margin) if rect else None
+
+
 def panel_border(panel, frame):
     """The panel outline without the edge it shares with the map frame: an open
     path from one frame corner around the panel to the other."""
@@ -797,10 +803,10 @@ def panel_border(panel, frame):
     return LineString(c + c[:1])
 
 
-def label_item(style, panel):
-    """The label text, scaled to fit the panel and centered in it."""
+def label_item(style, panel, quick=False):
+    """The label text, scaled to fit the panel and centered in it. quick: only for previews."""
     lab = style["layers"]["label"]
-    text = render_text(lab["text"], lab["font"])
+    text = render_text(lab["text"], lab["font"], quick)
     x0, y0, x1, y1 = text["bbox"]
     px0, py0, px1, py1 = panel.bounds
     pad = max(3.0, 0.08 * min(px1 - px0, py1 - py0))
@@ -814,17 +820,18 @@ def label_item(style, panel):
             "scale": k, "min_scale": text["font"]["min_scale"], "height": k * (y1 - y0)}
 
 
-def generalize(data, width_m, w_mm, h_mm, style, margin=None):
+def generalize(data, width_m, w_mm, h_mm, style, margin=None, with_label=True):
     """The map in mm on the fabric before conversion to stitches: {"lines": {layer:
     centerlines}, "areas": {layer: polygons}, "frame", "panel_border", "label"}.
     margin: inset of the frame from the document edge in mm (default: edge_margin).
-    w_mm x h_mm is the whole embroidery; with a label, the map takes the rest."""
+    w_mm x h_mm is the whole embroidery; with a label, the map takes the rest.
+    with_label: False leaves out the text, but not the room for it."""
     s = {**style["generalization"], **ROUTING[style["routing"]["mode"]]}
     L = style["layers"]
     enabled = {name for name, cfg in L.items() if cfg["enabled"]}
     if margin is None:
         margin = edge_margin(style)
-    map_rect, panel_rect = layout(w_mm, h_mm, style)
+    map_rect = layout(w_mm, h_mm, style)[0]
     mx0, my0, mx1, my1 = map_rect
     highlight = {n.strip().casefold() for n in L["highlight"]["names"] if n.strip()} if "highlight" in enabled else set()
 
@@ -841,7 +848,7 @@ def generalize(data, width_m, w_mm, h_mm, style, margin=None):
     # everything is clipped to the inset frame, so satins and fills ending at the
     # edge do not protrude beyond the requested size
     frame = inset(map_rect, w_mm, h_mm, margin)
-    panel = inset(panel_rect, w_mm, h_mm, margin) if panel_rect else None
+    panel = label_panel(w_mm, h_mm, style, margin)
     groups = {name: [] for name in LINE_LAYERS + AREA_LAYERS}
     # lines passing underneath something: stitched, but they do not displace other lines
     tunnels, below = ({name: [] for name in LINE_LAYERS} for _ in range(2))
@@ -880,7 +887,8 @@ def generalize(data, width_m, w_mm, h_mm, style, margin=None):
         groups[name] += passages
         below[name] += passages
     for name in groups:
-        clip = frame.buffer(5 if name in LINE_LAYERS else 0)
+        # lines independent of the margin, which follows the line widths: keeps the cached centerlines valid
+        clip = box(*map_rect).buffer(5) if name in LINE_LAYERS else frame
         groups[name] = [c for g in groups[name] if not (c := g.intersection(clip)).is_empty]
 
     # Lines in descending priority: merge, remove parallels to higher classes,
@@ -937,7 +945,7 @@ def generalize(data, width_m, w_mm, h_mm, style, margin=None):
                                 .difference(areas["highlight"].buffer(0.3)), s)
 
     border = panel_border(panel, frame) if panel is not None and "frame" in enabled else None
-    label = label_item(style, panel) if panel is not None else None
+    label = label_item(style, panel) if panel is not None and with_label else None
 
     return {"lines": {name: lines[name] for name in LINE_LAYERS if name in enabled},
             "areas": {name: polys_of(areas[name]) for name in AREA_LAYERS if name in enabled},
