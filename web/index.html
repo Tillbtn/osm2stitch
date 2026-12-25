@@ -8,13 +8,13 @@
 <style>
   :root {
     --bg: #f6f5f1; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6a66; --line: #e2e0d9;
-    --accent: #1f5fa8; --accent-text: #ffffff; --warn-bg: #fff4d6; --warn: #7a5600;
-    --err-bg: #fde4e1; --err: #9b2318; --fabric: #f5f2ea; --radius: 10px;
+    --accent: #1d1d1b; --accent-text: #ffffff; --warn-bg: #fff4d6; --warn: #7a5600;
+    --err-bg: #fde4e1; --err: #9b2318; --fabric: #f5f2ea; --radius: 5px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #161615; --panel: #212120; --text: #ecebe7; --muted: #a3a29c; --line: #363634;
-      --accent: #6aa3e8; --accent-text: #0d1b2b; --warn-bg: #3a3017; --warn: #f0cf7a;
+      --accent: #ecebe7; --accent-text: #1d1d1b; --warn-bg: #3a3017; --warn: #f0cf7a;
       --err-bg: #3d1d1a; --err: #f3a49b;
     }
   }
@@ -30,18 +30,17 @@
   .actions .row > button { flex: 0 0 auto; padding: 11px 14px; }
   .actions .row > button.primary { flex: 1; }
   #map { height: 100%; min-height: 320px; position: relative; }
-  #frameBox { position: absolute; z-index: 450; pointer-events: none; border: 2px solid #1f5fa8;
+  #frameBox { position: absolute; z-index: 450; pointer-events: none; border: 2px solid #1d1d1b;
               box-shadow: 0 0 0 9999px rgba(20, 20, 20, .28); border-radius: 2px; }
-  #panelBox { position: absolute; z-index: 451; pointer-events: none; border: 2px dashed #1f5fa8; border-radius: 2px;
+  #panelBox { position: absolute; z-index: 451; pointer-events: none; border: 2px dashed #1d1d1b; border-radius: 2px;
               background: rgba(255, 255, 255, .8); color: #1d1d1b; display: flex; align-items: center; justify-content: center;
               text-align: center; white-space: pre-line; font-weight: 700; font-size: 13px; line-height: 1.2; overflow: hidden; }
   #stitchBox { position: absolute; z-index: 452; pointer-events: none; background: var(--fabric); transition: opacity .2s; }
-  #stitchBox.stale { opacity: .6; }
   .zooming #stitchBox, .zooming #frameBox, .zooming #panelBox {  /* like Leaflet's own zoom animation */
     transition: left .25s cubic-bezier(0,0,.25,1), top .25s cubic-bezier(0,0,.25,1),
                 width .25s cubic-bezier(0,0,.25,1), height .25s cubic-bezier(0,0,.25,1); }
   #loading { position: absolute; z-index: 1000; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
-             padding: 8px 14px; border-radius: 8px; background: var(--panel); color: var(--text); white-space: nowrap;
+             padding: 8px 14px; border-radius: var(--radius); background: var(--panel); color: var(--text); white-space: nowrap;
              font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 1px 6px rgba(0, 0, 0, .3); }
   #stitchBox svg, #stitchBox img { position: absolute; display: block; }
   #stitchBox svg { inset: 0; width: 100%; height: 100%; }
@@ -54,28 +53,28 @@
   #viewNote { position: absolute; z-index: 1000; bottom: 8px; left: 10px; max-width: 50%; padding: 3px 8px; border-radius: 6px;
               background: var(--panel); color: var(--text); font-size: 13px; }
   #frameBox::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px;
-                     margin: -4px 0 0 -4px; border: 2px solid #1f5fa8; border-radius: 50%; }
+                     margin: -4px 0 0 -4px; border: 2px solid #1d1d1b; border-radius: 50%; }
   h1 { font-size: 19px; margin: 0 0 2px; }
-  .sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
-  section { border-top: 1px solid var(--line); padding: 14px 0 6px; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 20px; }
+  section { margin-bottom: 22px; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
   label { display: block; font-size: 14px; margin-bottom: 10px; }
   .row { display: flex; gap: 10px; align-items: center; }
   .row > * { flex: 1; }
   select, input[type=number], input[type=search], textarea {
-    width: 100%; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px;
+    width: 100%; margin-top: 4px; padding: 7px 9px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius);
     background: var(--bg); color: var(--text); font: inherit; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
-  input[type=color] { width: 44px; height: 32px; border: 1px solid var(--line); border-radius: 7px; padding: 2px; background: var(--bg); }
+  input[type=checkbox] { accent-color: var(--accent); }
   .check { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
   .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .hint { font-size: 13px; color: var(--muted); margin: -4px 0 10px; }
-  .warn { background: var(--warn-bg); color: var(--warn); border-radius: 7px; padding: 8px 10px; font-size: 13px; margin-bottom: 10px; }
-  .error { background: var(--err-bg); color: var(--err); border-radius: 7px; padding: 8px 10px; font-size: 13px; margin: 10px 0; }
-  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 8px 12px; }
+  .warn { background: var(--warn-bg); color: var(--warn); border-radius: var(--radius); padding: 8px 10px; font-size: 13px; margin-bottom: 10px; }
+  .error { background: var(--err-bg); color: var(--err); border-radius: var(--radius); padding: 8px 10px; font-size: 13px; margin: 10px 0; }
+  button { font: inherit; cursor: pointer; border-radius: var(--radius); border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 8px 12px; }
   button.primary { width: 100%; background: var(--accent); color: var(--accent-text); border: none; padding: 11px; font-weight: 600; font-size: 15px; }
   button:disabled { opacity: .55; cursor: default; }
-  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 4px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-top: 4px; }
   .seg button { flex: 1; border: none; border-radius: 0; padding: 7px; }
   .seg button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
   #status { font-size: 14px; margin: 10px 0 0; }
@@ -83,23 +82,30 @@
                          border: 2px solid var(--accent); border-right-color: transparent; animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { #status.busy::before, #loading::before { animation: none; } }
-  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
-  .stat { background: var(--bg); border-radius: 8px; padding: 8px 10px; }
-  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
-  .stat span { font-size: 12px; color: var(--muted); }
-  .threads { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
-  .swatch { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line); }
+  .stats { margin: 0 0 4px; font-variant-numeric: tabular-nums; }
+  .threads { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 13px; color: var(--muted); }
+  .swatch { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--muted); }
+  .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; margin-bottom: 10px; font-size: 14px; }
+  .field > select, .field > input { width: auto; margin: 0; }
+  details > summary { cursor: pointer; font-weight: 600; padding: 4px 0; margin-bottom: 8px; }
   .downloads { display: grid; gap: 6px; }
-  .downloads a { display: block; text-align: center; text-decoration: none; padding: 9px; border-radius: 8px; border: 1px solid var(--line); color: var(--text); }
-  .downloads a.primary { background: var(--accent); color: var(--accent-text); border: none; font-weight: 600; }
-  .layer { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--bg); }
-  .layer.off { opacity: .55; }
-  .layer-head { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 8px; align-items: center; padding: 6px 8px; }
-  .layer-head .name { font-size: 14px; }
-  .layer-head select { width: auto; margin: 0; padding: 4px 6px; font-size: 13px; }
-  .layer-head input[type=color] { width: 32px; height: 26px; }
-  .layer-head .more { padding: 2px 7px; font-size: 13px; line-height: 1.2; }
-  .layer-body { padding: 4px 10px 8px 34px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .downloads a { color: var(--text); }
+  .downloads a.primary { display: block; text-align: center; text-decoration: none; padding: 9px; border-radius: var(--radius);
+                         border: 1px solid var(--accent); font-weight: 600; }
+  .layers { margin-bottom: 14px; }
+  .layer { border-bottom: 1px solid var(--line); }
+  .layer.off .name, .layer.off select, .layer.off input[type=color] { opacity: .45; }
+  .layer-head { display: grid; grid-template-columns: auto auto 1fr auto; gap: 8px; align-items: center; padding: 5px 0; }
+  .layer-head .name { border: none; background: none; padding: 4px 0; text-align: left; font-size: 14px; }
+  .layer-head .name::after { content: "›"; display: inline-block; margin-left: 6px; color: var(--muted); }
+  .layer-head .name[aria-expanded=true]::after { transform: rotate(90deg); }
+  .layer-head select { width: auto; margin: 0; padding: 4px 2px; font-size: 13px; border-color: transparent; background: none; }
+  .layer-head select:hover, .layer-head select:focus { border-color: var(--line); }
+  .layer-head select option { background: var(--panel); }
+  input[type=color] { width: 26px; height: 26px; padding: 0; border-radius: 50%; overflow: hidden; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]::-webkit-color-swatch { border: none; }
+  .layer-body { padding: 4px 0 8px 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .layer-body label { font-size: 13px; margin-bottom: 6px; }
   .layer-body input[type=number], .layer-body select, .layer-body textarea { padding: 4px 6px; font-size: 13px; }
   .layer-body .wide { grid-column: 1 / -1; }
@@ -124,21 +130,20 @@
 <aside>
 <div class="settings">
   <h1>osm2stitch</h1>
-  <p class="sub">Move the map until the section fits the frame, then create the embroidery file.</p>
+  <p class="sub">Turns a piece of OpenStreetMap into a file for your embroidery machine. Move the map to choose the section, then switch to Embroidery.</p>
 
   <section>
-    <h2>Location</h2>
     <form id="searchForm" class="row">
-      <input type="search" id="search" placeholder="City, street, square …" aria-label="Search location">
-      <button type="submit" style="flex:0 0 auto;margin-top:4px">Search</button>
+      <input type="search" id="search" placeholder="City, street, square …" aria-label="Search location" style="margin:0">
+      <button type="submit" style="flex:0 0 auto">Search</button>
     </form>
-    <div id="searchMsg" class="hint" style="margin-top:6px"></div>
+    <div id="searchMsg" class="hint" style="margin:6px 0 0"></div>
   </section>
 
   <section>
-    <h2>Hoop</h2>
-    <label>Size
-      <select id="hoop">
+    <h2>Size</h2>
+    <div class="row">
+      <select id="hoop" aria-label="Hoop" style="margin:0">
         <option value="100x100">100 × 100 mm (4″ × 4″)</option>
         <option value="100x180">100 × 180 mm (4″ × 7″)</option>
         <option value="130x180">130 × 180 mm (5″ × 7″)</option>
@@ -146,77 +151,63 @@
         <option value="200x200">200 × 200 mm (8″ × 8″)</option>
         <option value="130x300">130 × 300 mm (5″ × 12″)</option>
         <option value="200x300">200 × 300 mm (8″ × 12″)</option>
-        <option value="custom">custom size …</option>
+        <option value="custom">Custom size …</option>
       </select>
-    </label>
-    <div class="row" id="customSize" hidden>
+      <button type="button" id="orient" style="flex:0 0 auto" title="Turn the frame">Turn</button>
+    </div>
+    <div class="row" id="customSize" style="margin-top:8px" hidden>
       <label>Width (mm)<input type="number" id="cw" min="30" max="400" value="120"></label>
       <label>Height (mm)<input type="number" id="ch" min="30" max="400" value="120"></label>
     </div>
-    <label>Orientation
-      <div class="seg" id="orient">
-        <button type="button" data-v="landscape" aria-pressed="true">Landscape</button>
-        <button type="button" data-v="portrait" aria-pressed="false">Portrait</button>
-      </div>
+    <p class="hint" id="sizeNote" style="margin:6px 0 12px" hidden></p>
+    <label style="margin:12px 0 0"><span id="widthLabel" class="scaleinfo"></span> wide, 1 mm is <span id="mPerMm" class="scaleinfo"></span>
+      <input type="range" id="width" min="300" max="3000" step="50" value="800" aria-label="Width of the section">
     </label>
-    <p class="hint">Embroidery area: <span id="sizeLabel" class="scaleinfo"></span>. Leave a few mm of margin to the hoop.</p>
-  </section>
-
-  <section>
-    <h2>Scale</h2>
-    <label>Section width: <span id="widthLabel" class="scaleinfo"></span>
-      <input type="range" id="width" min="300" max="3000" step="50" value="800">
-    </label>
-    <p class="hint">1 mm of fabric ≙ <span id="mPerMm" class="scaleinfo"></span>
-      <button type="button" id="fit" style="padding:2px 8px;font-size:12px;margin-left:6px">Fit frame</button></p>
     <div id="scaleWarn" class="warn" hidden></div>
   </section>
 
   <section>
     <h2>Style</h2>
-    <label>Preset
-      <select id="preset"></select>
-    </label>
-    <p class="hint" id="presetDesc"></p>
-    <div class="layers" id="layers"></div>
-    <label style="margin-top:10px">Smallest building (mm²)
-      <input type="number" id="minBuilding" min="0" max="100" step="1">
-    </label>
-    <p class="hint">Buildings and building blocks with a smaller area on the fabric are left out.</p>
-    <div class="row" style="margin-top:8px">
-      <label class="check" style="flex:0 0 auto"><input type="color" id="fabric"> Fabric color</label>
-      <button type="button" id="resetStyle" style="flex:0 0 auto;font-size:13px">Reset</button>
-    </div>
-    <p class="hint" id="threadCount"></p>
+    <select id="preset" aria-label="Style" style="margin:0 0 8px"></select>
+    <div class="threads" id="styleThreads"></div>
   </section>
 
   <section>
-    <h2>Routing &amp; format</h2>
-    <label>Routing
-      <select id="routing">
-        <option value="continuous">Continuous – few thread trims</option>
-        <option value="balanced">Balanced – shorter travel, more trims</option>
-      </select>
-    </label>
-    <p class="hint">Choose “continuous” if your machine has no automatic thread cutter.</p>
-    <label>File format
+    <details id="customize">
+      <summary>Customize</summary>
+      <div class="layers" id="layers"></div>
+      <label class="field">Fabric color<input type="color" id="fabric"></label>
+      <label class="field">Leave out buildings below (mm²)<input type="number" id="minBuilding" min="0" max="100" step="1"></label>
+      <label class="field">Thread trims
+        <select id="routing">
+          <option value="continuous">as few as possible</option>
+          <option value="balanced">more, but shorter travel</option>
+        </select>
+      </label>
+      <button type="button" id="resetStyle" style="font-size:13px">Reset to the preset</button>
+    </details>
+  </section>
+
+  <section>
+    <label class="field"><b style="font-weight:600">File format</b>
       <select id="format">
-        <option value="pes">PES – Brother, Babylock</option>
-        <option value="dst">DST – Tajima, many commercial machines</option>
-        <option value="jef">JEF – Janome</option>
-        <option value="exp">EXP – Melco, Bernina</option>
-        <option value="vp3">VP3 – Pfaff, Husqvarna Viking</option>
-        <option value="xxx">XXX – Singer</option>
+        <option value="pes">PES (Brother, Babylock)</option>
+        <option value="dst">DST (Tajima and others)</option>
+        <option value="jef">JEF (Janome)</option>
+        <option value="exp">EXP (Melco, Bernina)</option>
+        <option value="vp3">VP3 (Pfaff, Husqvarna Viking)</option>
+        <option value="xxx">XXX (Singer)</option>
       </select>
     </label>
   </section>
 
   <section id="result" hidden>
     <h2>Result</h2>
-    <div class="stats" id="stats"></div>
-    <div class="threads" id="threads"></div>
-    <p class="hint" id="dataSource"></p>
+    <p class="hint" id="resultOld" style="margin:0 0 8px" hidden>For the previous settings.</p>
+    <p class="stats" id="stats"></p>
+    <div class="threads" id="threads" style="margin-bottom:12px"></div>
     <div class="downloads" id="downloads"></div>
+    <p class="hint" id="dataSource" style="margin:12px 0 0"></p>
   </section>
 
   <p class="foot">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
@@ -246,7 +237,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const state = { orient: "landscape", view: "map", job: null, bounds: null, styles: null, style: null, open: new Set() };
+const state = { orient: "landscape", view: "map", center: null, job: null, bounds: null, styles: null, style: null, open: new Set() };
 const STITCH_LABELS = { satin: "Satin", run: "Running stitch", track: "Track", tatami: "Fill", contour: "Contour fill", outline: "Outline",
                         lettering: "Lettering" };
 const POSITION_LABELS = { left: "Left of the map", right: "Right of the map", top: "Above the map", bottom: "Below the map" };
@@ -266,11 +257,9 @@ const esc = v => String(v).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const START = [52.498751, 13.381239];
 
 const map = L.map("map", {
-  zoomSnap: 0.25,
-  // zoom around the center, not the pointer: the section stays the same and the preview stays valid
-  scrollWheelZoom: "center", doubleClickZoom: "center", touchZoom: "center" }).setView(START, 15);
+  zoomSnap: 0.25, maxZoom: 20, maxBoundsViscosity: 1, scrollWheelZoom: "center", doubleClickZoom: "center", touchZoom: "center" }).setView(START, 15);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  maxZoom: 20, maxNativeZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
 }).addTo(map);
 // Frame as a fixed mask in the map center: the map is moved underneath it
 const frameBox = document.createElement("div");
@@ -307,6 +296,9 @@ function frameBounds(center) {
   const dlat = hm / 2 / 111320, dlon = wm / 2 / (111320 * Math.cos(center.lat * Math.PI / 180));
   return L.latLngBounds([center.lat - dlat, center.lng - dlon], [center.lat + dlat, center.lng + dlon]);
 }
+// The section lies around the center of the map; in the embroidery view it stays where it is, and
+// the map can be moved freely to look at the stitches
+const sectionCenter = () => state.view === "stitches" ? state.center : map.getCenter();
 let zoomingTo = null;  // target of a running zoom animation, so the boxes move along with the map
 function toPx(latlng) {
   if (!zoomingTo) return map.latLngToContainerPoint(latlng);
@@ -316,7 +308,7 @@ function toPx(latlng) {
 map.on("zoomanim", e => { zoomingTo = e; map.getContainer().classList.add("zooming"); update(); });
 map.on("zoomend", () => { zoomingTo = null; map.getContainer().classList.remove("zooming"); });
 function update() {
-  const c = map.getCenter(), [w, h] = sizeMm(), [mw, mh] = mapSizeMm(), wm = +$("#width").value, mpm = wm / Math.max(mw, 10);
+  const c = sectionCenter(), [w, h] = sizeMm(), [mw, mh] = mapSizeMm(), wm = +$("#width").value, mpm = wm / Math.max(mw, 10);
   const fb = frameBounds(c), nw = toPx(fb.getNorthWest()), se = toPx(fb.getSouthEast());
   Object.assign(frameBox.style, { left: `${nw.x}px`, top: `${nw.y}px`, width: `${se.x - nw.x}px`, height: `${se.y - nw.y}px` });
   const p = labelPanel();
@@ -327,7 +319,9 @@ function update() {
     Object.assign(panelBox.style, { left: `${r[0]}px`, top: `${r[1]}px`, width: `${r[2]}px`, height: `${r[3]}px` });
     panelBox.textContent = state.style.layers.label.text.trim();
   }
-  $("#sizeLabel").textContent = `${w} × ${h} mm` + (p ? `, map ${mw} × ${mh} mm` : "");
+  $("#sizeNote").hidden = !p;
+  $("#sizeNote").textContent = `The label takes ${p?.[1]} mm, the map is ${mw} × ${mh} mm.`;
+  $("#orient").hidden = w === h && $("#hoop").value !== "custom";
   $("#widthLabel").textContent = wm >= 1000 ? `${(wm / 1000).toFixed(2)} km` : `${wm} m`;
   $("#mPerMm").textContent = `${mpm.toFixed(1)} m`;
   const warn = [];
@@ -343,7 +337,7 @@ function update() {
   syncUrl();
 }
 function fit() {  // zoom so that the frame and the label panel (on either side, the frame stays centered) fit
-  const c = map.getCenter(), fb = frameBounds(c), p = labelPanel();
+  const c = sectionCenter(), fb = frameBounds(c), p = labelPanel();
   let b = fb;
   if (p) {
     const m = p[1] * +$("#width").value / Math.max(mapSizeMm()[0], 10);
@@ -359,15 +353,22 @@ function fit() {  // zoom so that the frame and the label panel (on either side,
 
 map.on("move zoom zoomend moveend resize", update);
 for (const el of ["#width", "#hoop", "#cw", "#ch"]) $(el).addEventListener("input", () => {
+  setView("map");  // the section is chosen there
   $("#customSize").hidden = $("#hoop").value !== "custom"; update();
 });
 $("#width").addEventListener("change", fit);
 $("#hoop").addEventListener("change", fit);
-$("#fit").addEventListener("click", fit);
-$("#orient").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  state.orient = b.dataset.v;
-  for (const x of $("#orient").children) x.setAttribute("aria-pressed", x === b);
+const fitControl = L.control({ position: "topleft" });  // below the zoom buttons
+fitControl.onAdd = () => {
+  const el = L.DomUtil.create("div", "leaflet-bar");
+  el.innerHTML = `<a href="#" role="button" title="Zoom to the frame" aria-label="Zoom to the frame" style="font-size:22px">⛶</a>`;
+  L.DomEvent.disableClickPropagation(el).on(el, "click", e => { L.DomEvent.preventDefault(e); fit(); });
+  return el;
+};
+fitControl.addTo(map);
+$("#orient").addEventListener("click", () => {
+  setView("map");
+  state.orient = state.orient === "landscape" ? "portrait" : "landscape";
   update(); fit();
 });
 
@@ -377,12 +378,17 @@ function applyPreset(id) {
   showStyle();
 }
 function showStyle() {
-  $("#presetDesc").textContent = state.style.description;
   $("#fabric").value = state.style.fabric.color;
   stitchBox.style.setProperty("--fabric", state.style.fabric.color);
   $("#routing").value = state.style.routing.mode;
   $("#minBuilding").value = state.style.generalization.min_building;
   renderLayers();
+}
+const swatches = colors => colors.map(c => `<span class="swatch" style="background:${c}" title="${c}"></span>`).join("");
+function showThreads() {
+  const L = state.style.layers;
+  const colors = [...new Set(state.styles.layers.filter(n => L[n].enabled).map(n => L[n].color.toLowerCase()))];
+  $("#styleThreads").innerHTML = `${swatches(colors)} ${colors.length} ${colors.length === 1 ? "thread" : "threads"}`;
 }
 function renderLayers() {
   const st = state.style;
@@ -411,16 +417,14 @@ function renderLayers() {
     return `<div class="layer ${cfg.enabled ? "" : "off"}" data-layer="${name}">
       <div class="layer-head">
         <input type="checkbox" data-f="enabled" ${cfg.enabled ? "checked" : ""} aria-label="Stitch ${esc(cfg.label)}">
-        <span class="name">${esc(cfg.label)}</span>
-        <select data-f="stitch" aria-label="Stitch type">${options}</select>
         <input type="color" data-f="color" value="${cfg.color}" aria-label="Thread color ${esc(cfg.label)}">
-        <button type="button" class="more" aria-expanded="${open}" title="Details">${open ? "−" : "+"}</button>
+        <button type="button" class="name" aria-expanded="${open}">${esc(cfg.label)}</button>
+        ${state.styles.stitches[type].length > 1 ? `<select data-f="stitch" aria-label="Stitch type">${options}</select>` : ""}
       </div>
       ${open ? `<div class="layer-body">${body}</div>` : ""}
     </div>`;
   }).join("");
-  const colors = new Set(state.styles.layers.filter(n => st.layers[n].enabled).map(n => st.layers[n].color.toLowerCase()));
-  $("#threadCount").textContent = `${colors.size} thread ${colors.size === 1 ? "color" : "colors"} · layers of the same color are stitched without a color change.`;
+  showThreads();
   update();
 }
 $("#layers").addEventListener("input", e => {  // while the color picker is open
@@ -429,27 +433,28 @@ $("#layers").addEventListener("input", e => {  // while the color picker is open
   state.style.layers[name].color = e.target.value;
   setView("stitches");
   stitchBox.querySelector(`[data-l=${name}]`)?.style.setProperty("--c", e.target.value);
+  showThreads();
   syncUrl();
 });
 $("#layers").addEventListener("change", e => {
   const row = e.target.closest("[data-layer]"), f = e.target.dataset.f;
   if (!row || !f) return;
-  const cfg = state.style.layers[row.dataset.layer];
+  const cfg = state.style.layers[row.dataset.layer], panel = String(labelPanel());
   const t = e.target;
   cfg[f] = t.type === "checkbox" ? t.checked : t.type === "number" || f === "repeats" ? +t.value
     : f === "names" ? t.value.split("\n").map(v => v.trim()).filter(Boolean) : t.value;
   setView("stitches");
   renderLayers();
-  if (row.dataset.layer === "label") fit();
+  if (String(labelPanel()) !== panel) { limitPan(); fit(); }  // not for its text or font: keep the view
 });
 $("#layers").addEventListener("click", e => {
-  const b = e.target.closest(".more"); if (!b) return;
+  const b = e.target.closest(".name"); if (!b) return;
   const name = b.closest("[data-layer]").dataset.layer;
   state.open.has(name) ? state.open.delete(name) : state.open.add(name);
   renderLayers();
 });
 for (const [el, ev] of [["#preset", "change"], ["#resetStyle", "click"]])
-  $(el).addEventListener(ev, () => { setView("stitches"); applyPreset($("#preset").value); });
+  $(el).addEventListener(ev, () => { setView("stitches"); applyPreset($("#preset").value); limitPan(); });
 $("#fabric").addEventListener("input", () => {
   state.style.fabric.color = $("#fabric").value;
   setView("stitches");
@@ -469,7 +474,7 @@ updateLogoLink();
 // ---- Permalinks: the URL hash mirrors the settings (only style changes relative to the preset),
 // plus the last job as long as the settings still match it
 function settings() {
-  const c = map.getCenter().wrap(), [w, h] = sizeMm();
+  const c = sectionCenter().wrap(), [w, h] = sizeMm();
   return { lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), width_m: +$("#width").value, size_w: w, size_h: h,
            format: $("#format").value, style: $("#preset").value,
            overrides: { layers: state.style.layers, fabric: state.style.fabric, routing: state.style.routing,
@@ -527,7 +532,6 @@ function restore(s) {  // s: a job request or fromHash() result; missing values 
     }
     $("#customSize").hidden = $("#hoop").value !== "custom";
     state.orient = s.size_w >= s.size_h ? "landscape" : "portrait";
-    for (const x of $("#orient").children) x.setAttribute("aria-pressed", x.dataset.v === state.orient);
   }
   if (s.width_m > 0) $("#width").value = s.width_m;
   if (s.format) setSelect($("#format"), s.format);
@@ -535,7 +539,7 @@ function restore(s) {  // s: a job request or fromHash() result; missing values 
   if (s.style) setSelect($("#preset"), s.style);
   state.style = merge(structuredClone(state.styles.presets[$("#preset").value]), s.overrides);
   showStyle();
-  const hasZoom = s.zoom > 0 && s.zoom <= 19;
+  const hasZoom = s.zoom > 0 && s.zoom <= 20;
   if (Number.isFinite(s.lat) && Number.isFinite(s.lon)) map.setView([s.lat, s.lon], hasZoom ? s.zoom : map.getZoom(), { animate: false });
   if (!hasZoom) fit();
 }
@@ -546,6 +550,7 @@ function syncUrl(now) {
   clearTimeout(syncTimer);
   const write = () => {
     let h = toHash(settings());
+    $("#resultOld").hidden = h === state.jobHash;
     if (state.job && h === state.jobHash) h += `&job=${state.job}`;
     if (state.view === "stitches") h += "&v=stitches";
     history.replaceState(null, "", `#map=${+map.getZoom().toFixed(2)}/${h}`);
@@ -619,6 +624,7 @@ $("#searchForm").addEventListener("submit", async e => {
   try {
     const res = await (await fetch("https://nominatim.openstreetmap.org/search?" + p)).json();
     if (!res.length) { $("#searchMsg").textContent = state.bounds ? "Nothing found (within the data area)." : "Nothing found."; return; }
+    setView("map");
     map.setView([+res[0].lat, +res[0].lon]); fit();
     $("#searchMsg").textContent = res[0].display_name;
   } catch { $("#searchMsg").textContent = "Search unavailable."; }
@@ -678,23 +684,18 @@ async function poll() {
 function showResult(j) {
   $("#result").hidden = false;
   state.final = j.status === "done" ? { hash: state.jobHash, src: j.files.png } : null;
-  const g = j.geometry, r = j.result, num = (v, d = 1) => v.toLocaleString("en-US", { maximumFractionDigits: d });
-  const tiles = r ? [
-    [num(r.stitches), "Stitches"], [`~${r.minutes} min`, "Stitching time (est.)"],
-    [r.trims, "Thread trims"], [r.colors, r.colors === 1 ? "Color" : "Colors"],
-    [`${num(r.width_mm)} × ${num(r.height_mm)}`, "Size in mm"], [`${num(g.seconds + r.seconds)} s`, "Processing time"],
-  ] : [[g.objects["Trims"], "Thread trims (preliminary)"], [`${num(g.seconds)} s`, "Generalization"]];
-  $("#stats").innerHTML = tiles.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+  const r = j.result, num = (v, d = 1) => v.toLocaleString("en-US", { maximumFractionDigits: d });
+  $("#stats").textContent = r ? `${num(r.stitches)} stitches, about ${r.minutes} min, ${r.trims} thread trims, ${num(r.width_mm)} × ${num(r.height_mm)} mm`
+    : "";
   const ds = j.data_source;
   $("#dataSource").innerHTML = ds ? `Data: ${esc(ds.name)}, as of ${esc((ds.timestamp || "?").replace("T", " ").slice(0, 16))}`
     + (ds.cached ? " (cached)" : "") + (j.inkstitch ? ` · Ink/Stitch ${esc(j.inkstitch.split(" ")[0])}` : "") + (ds.note ? `<br><span class="warn" style="display:block;margin-top:6px">${esc(ds.note)}</span>` : "") : "";
   $("#dataSource").innerHTML += (j.warnings || []).map(w => `<span class="warn" style="display:block;margin-top:6px">${esc(w)}</span>`).join("");
-  $("#threads").innerHTML = r ? "Threads in order: " + r.threads.map(c => `<span class="swatch" style="background:${c}" title="${c}"></span>`).join("") : "";
+  $("#threads").innerHTML = r ? "Threads in order " + swatches(r.threads) : "";
   const f = j.files, fmt = f.embroidery ? f.embroidery.split(".").pop().toUpperCase() : "";
   $("#downloads").innerHTML = r ? `
-    <a class="primary" href="${f.embroidery}" download>Download embroidery file (${fmt})</a>
-    <a href="${f.plain_svg}" download="map_plain.svg">Plain SVG (for your own edits)</a>
-    <a href="${f.zip}" download>Everything as ZIP (incl. SVG for Inkscape)</a>` : "";
+    <a class="primary" href="${f.embroidery}" download>Download ${fmt} file</a>
+    <span><a href="${f.zip}" download>Everything as ZIP</a> or <a href="${f.plain_svg}" download="map_plain.svg">plain SVG</a> for your own edits</span>` : "";
 }
 
 // ---- Embroidery view: the stitches drawn in the browser from the generalized map (api/preview), so
@@ -705,20 +706,36 @@ const COSMETIC = new Set(["color", "fabric", "routing", "format", "row_spacing",
 const sectionKey = s => [s.lat, s.lon, s.width_m, s.size_w, s.size_h].join();
 const geometryKey = s => JSON.stringify(s, (k, v) => COSMETIC.has(k) ? undefined : v);
 
+function limitPan() {  // to the frame and the label: they cannot get lost, and stay put while all of it is in view
+  const b = frameBounds(state.center), p = labelPanel(), [mw, mh] = mapSizeMm();
+  let s = b.getSouth(), w = b.getWest(), n = b.getNorth(), e = b.getEast();
+  const dlat = (p?.[1] || 0) * (n - s) / mh, dlon = (p?.[1] || 0) * (e - w) / mw;
+  if (p?.[0] === "left") w -= dlon; else if (p?.[0] === "right") e += dlon;
+  else if (p?.[0] === "top") n += dlat; else if (p) s -= dlat;
+  map.setMaxBounds(L.latLngBounds([s, w], [n, e]).pad(0.02));
+}
 function setView(v) {
   if (state.view === v) return;
+  // zoom around the center where that is the section, around the pointer where it is not
+  const stitches = v === "stitches", around = stitches ? true : "center";
+  Object.assign(map.options, { scrollWheelZoom: around, doubleClickZoom: around, touchZoom: around });
+  if (!stitches) map.setMaxBounds(null);
+  if (stitches) state.center = map.getCenter();
+  else map.setView(state.center, map.getZoom(), { animate: false });  // back to the section
   state.view = v;
+  if (stitches) limitPan();
+  if (!stitches && !map.getBounds().contains(frameBounds(state.center))) fit();
   for (const x of $("#view").children) x.setAttribute("aria-pressed", x.dataset.v === v);
-  refreshStitches(); syncUrl();
+  update(); refreshStitches();
 }
 $("#view").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
-function note(text, busy = false) {  // what the frame shows; while waiting, in the middle of it
-  for (const [el, on] of [["#viewNote", !busy], ["#loading", busy]]) { $(el).textContent = text; $(el).hidden = !on || !text; }
+function note(text, kind = "") {  // what the frame shows; kind "busy": in the middle of it
+  for (const [el, k] of [["#viewNote", ""], ["#loading", "busy"]]) { $(el).textContent = text; $(el).hidden = kind !== k || !text; }
 }
 
 function currentPlace() {  // what placeStitches() needs to find the embroidery on the map again
-  const c = map.getCenter();
-  return { b: frameBounds(c), map: mapSizeMm(), size: sizeMm(), panel: labelPanel() };
+  const c = sectionCenter();
+  return { section: sectionKey(settings()), b: frameBounds(c), map: mapSizeMm(), size: sizeMm(), panel: labelPanel() };
 }
 function placeStitches() {
   const p = live.shown;
@@ -741,22 +758,21 @@ function refreshStitches() {
     const s = settings(), key = geometryKey(s), f = state.final;
     if (f && f.hash === toHash(s)) {
       live.ctrl?.abort(); live.wanted = null;
-      stitchBox.classList.remove("stale");
       show(() => `<img src="${f.src}" alt="Stitch simulation" onload="fitPicture(this)" onerror="retryImage(this)">`, f.src, currentPlace());
       note("Stitch simulation by Ink/Stitch");
       return;
     }
+    const section = sectionKey(s);
     // with the geometry at hand, even if outdated, the style shows at once
-    if (live.data) show(drawStitches, live.key + JSON.stringify(s.overrides), live.place);
-    // see-through only if the frame has moved on from the section shown
-    stitchBox.classList.toggle("stale", sectionKey(s) !== live.section);
+    if (live.data && live.section === section) show(drawStitches, live.key + JSON.stringify(s.overrides), live.place);
     if (key === live.key) { live.ctrl?.abort(); live.wanted = null; note("Live preview, simplified"); return; }
+    if (live.section !== section) stitchBox.hidden = true;  // stitches of another section
     if (key === live.wanted) return;
     live.ctrl?.abort();
     live.wanted = key;
-    note("Drawing the preview …", true);
-    live.timer = setTimeout(() => loadGeometry(s, key), 450);  // not while the map is still being moved
-  }, 120);
+    note("Drawing the preview …", "busy");
+    live.timer = setTimeout(() => loadGeometry(s, key), 100);
+  }, 250);
 }
 async function loadGeometry(s, key) {
   const ctrl = live.ctrl = new AbortController(), place = currentPlace();
@@ -774,7 +790,7 @@ async function loadGeometry(s, key) {
       }
       if (r.status < 500) return failed(typeof d.detail === "string" ? d.detail : "No preview for these settings.");
     } catch { if (ctrl.signal.aborted) return; }
-    failed("No preview at the moment – trying again …", true);
+    failed("No preview at the moment – trying again …", "busy");
     await sleep(wait);
   }
 }

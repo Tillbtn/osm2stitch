@@ -23,6 +23,9 @@ The view `Embroidery` shows a live preview inside the frame: the server generali
 the map (`/api/preview`, without routing and Ink/Stitch), the browser draws the
 stitches on it. Colors, stitch lengths, spacings and angles therefore change at once;
 anything that affects the geometry, such as line widths or layers, is fetched again.
+The section is chosen in the view `Map`; a new one takes several seconds. The map is
+cached without the label, whose text is set directly from the glyphs of the font. The
+previews of the short links in `links/` are computed ahead.
 Once the embroidery file is created, Ink/Stitch's own simulation takes its place.
 
 - `map.svg` is the Ink/Stitch file exactly as stitched: stitch parameters, travel
